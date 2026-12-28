@@ -63,7 +63,7 @@ English text for Bluesky, 300 graphemes at most. The link card comes from `link`
 
 Title, description and image of the link card are read from the page's Open Graph tags at publish time (LinkedIn does not scrape links posted through its API). Override them per channel with `title`, `description`, `image`.
 
-### Text only (unreleased)
+### Text only
 
 To publish just the section text, set `text: true` in the channel block. A missing link without an explicit mode is still an error. See the [two-channel example](docs/post-format.md#text-only).
 
@@ -85,7 +85,7 @@ Install FFmpeg with `ffprobe` for native media. Commit the files next to the pos
 Node 24 or newer.
 
 ```sh
-npm install github:derblub/postkasten#v0.2.0
+npm install github:derblub/postkasten#v0.3.0
 npx postkasten --help
 ```
 
