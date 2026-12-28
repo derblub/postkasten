@@ -42,7 +42,7 @@ export async function prepareBluesky({ session: { client }, cp, read, card, imag
       embed.captions = [{ lang: cp.lang ?? "en", file }];
     }
   }
-  const dup = isDuplicate(await client.recentPosts(), { text: cp.text, link: cp.link, embed });
+  const dup = isDuplicate(await client.recentPosts(), { text: cp.text, link: cp.link, embed, textOnly: !cp.link && !embed });
   if (dup) return { dup };
   const thumb = image ? await client.uploadBlob(image.bytes, image.contentType) : undefined;
   return { body: buildRecord({ text: cp.text, createdAt: now, lang: cp.lang, link: cp.link, ...card, thumb, embed }) };

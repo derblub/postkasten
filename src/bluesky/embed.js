@@ -38,6 +38,10 @@ function clip(text, max) {
 }
 
 /** Find a recent post with matching text and the same native embed or card URL. */
-export function isDuplicate(recent, { text, link, embed }) {
-  return recent.find((p) => p?.record?.text === text && (!embed || isDeepStrictEqual(p.record.embed, embed)) && (!link || p?.embed?.external?.uri === link)) ?? null;
+export function isDuplicate(recent, { text, link, embed, textOnly = false }) {
+  return recent.find((p) => {
+    if (p?.record?.text !== text) return false;
+    if (textOnly) return !p.record.embed && !p.embed;
+    return (!embed || isDeepStrictEqual(p.record.embed, embed)) && (!link || p.embed?.external?.uri === link);
+  }) ?? null;
 }

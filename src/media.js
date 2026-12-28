@@ -6,7 +6,7 @@ import { dirname, extname, join, relative, resolve } from "node:path";
 export function mediaLabel(cp) {
   if (cp.images) return "images " + cp.images.map(i => i.file).join(", ");
   if (cp.video) return "video " + [cp.video.file, cp.video.captions, cp.video.thumbnail].filter(Boolean).join(", ");
-  return "";
+  return cp.link ? "" : "text only";
 }
 
 function spec(channel, kind) {
