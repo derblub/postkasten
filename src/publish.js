@@ -1,3 +1,4 @@
+import { VideoPending } from "./processing.js";
 import { AccountMismatch, checkAccount } from "./accounts.js";
 import { createHash } from "node:crypto";
 import { sessionX } from "./x/auth.js";
@@ -276,7 +277,7 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
     }
 
     // Everything that cannot create a post happens before the intent.
-    let card, image, session, body, dup;
+    let card, image, session, body, dup, videoKey, resume;
     try {
       if (channel === "x") {
         const { text } = analyzeX(cp);
@@ -336,13 +337,37 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
         }
         session ??= await login();
         const read = asset => mediaBytes(cwd, post.file, asset);
-        const options = { session, cp, read, card, image, visibility, now };
+        if (cp.video && !dryRun) {
+          const [asset] = cp.assets;
+          // Include everything baked into the upload, but keep the account out of the log.
+          videoKey = createHash("sha256").update(JSON.stringify([
+            session.personUrn ?? session.did, channel === "bluesky" ? config.bskyService : null,
+            asset.oid, asset.captions?.oid, asset.thumbnail?.oid, cp.lang,
+          ])).digest("hex");
+          const latest = state.findLast(e => e.channel === channel && e.file === post.file && e.at === post.at);
+          if (latest?.status === "processing" && latest.videoKey === videoKey) resume = latest.id;
+        }
+        const options = { session, cp, read, card, image, visibility, now, resume };
         if (channel === "bluesky") ({ body, dup } = await prepareBluesky(options));
         else body = await prepareLinkedIn(options);
       }
     } catch (err) {
       if (err instanceof XWait) {
         wait(post, channel, err.message);
+        continue;
+      }
+      if (err instanceof VideoPending && err.id && videoKey) {
+        if (!resume) {
+          try {
+            await record({ file: post.file, channel, at: post.at, status: "processing", videoKey, id: err.id },
+              stillPending(post, channel));
+          } catch (error) {
+            if (!(error instanceof XWait)) throw error;
+            wait(post, channel, error.message);
+            continue;
+          }
+        }
+        wait(post, channel, "video processing");
         continue;
       }
       if (err instanceof AccountMismatch) {

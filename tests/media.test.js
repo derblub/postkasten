@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { credentials, DEFAULT_CONFIG } from "../src/config.js";
 import { createRecordingFetch } from "../src/dryrun.js";
 import { createNullGit } from "../src/git.js";
@@ -190,4 +190,46 @@ describe("media publishing with simulated services", () => {
   it("bounds a stalled processor", async () => {
     await expect(awaitVideo(async () => undefined, 15)).rejects.toThrow(/timed out/);
   });
+});
+
+it("resumes slow videos without another upload and blocks an uncertain create", async () => {
+  await setup(post(video, video));
+  generate("demo.mp4", "testsrc2=s=320x240:r=24", "-t", "4", "-c:v", "libx264");
+  commit();
+  const api = createRecordingFetch();
+  let pending = true;
+  const fetch = async (url, init) => {
+    if (pending && url.includes("/rest/videos/")) return Response.json({ status: "PROCESSING" });
+    if (pending && url.includes("getJobStatus")) return Response.json({ jobStatus: { jobId: "dryrun", state: "JOB_STATE_CREATED" } });
+    const res = await api.fetch(url, init);
+    if (url.endsWith("/posts") || url.includes("createRecord")) throw new Error("lost reply");
+    return res;
+  };
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  const timer = vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => timeout(ms === 300000 ? 20 : ms));
+  try {
+    const first = await run(fetch);
+    expect((await readState(cwd)).map(e => e.status)).toEqual(["processing", "processing"]);
+    expect(first.waiting).toHaveLength(2);
+    expect(first.failed).toEqual([]);
+    expect((await run(fetch)).waiting).toHaveLength(2);
+  } finally {
+    timer.mockRestore();
+  }
+  pending = false;
+  expect((await run(fetch)).failed).toHaveLength(2);
+  expect((await run(fetch)).blocked).toHaveLength(2);
+  expect(api.requests.filter(r => /initializeUpload|uploadVideo/.test(r.url))).toHaveLength(2);
+  expect(api.requests.filter(r => /\/posts$|createRecord/.test(r.url))).toHaveLength(2);
+  expect((await readState(cwd)).map(e => e.status)).toEqual(["processing", "processing", "intent", "intent"]);
+});
+
+it("skips pending videos after the due window without polling or uploading", async () => {
+  await setup(post(video, video));
+  generate("demo.mp4", "testsrc2=s=320x240:r=24", "-t", "4", "-c:v", "libx264");
+  commit();
+  await writeState(cwd, ["linkedin", "bluesky"].map(channel => ({ file, channel, at, status: "processing", id: "job" })));
+  const api = createRecordingFetch();
+  expect((await run(api.fetch, { nowMs: Date.parse(at) + 43200001 })).skipped).toHaveLength(2);
+  expect(api.requests).toEqual([]);
 });

@@ -11,6 +11,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Fixed
 
 - Recheck channel settings and limits after Git synchronization and before pushing an intent.
+- Resume slow LinkedIn and Bluesky video jobs without consuming an attempt or repeating the upload.
 
 ## [0.4.0] - 2026-12-28
 
