@@ -35,3 +35,17 @@ it("reports and notifies about unexpected accounts", async () => {
   expect(notify.mock.calls[0][0].message).toContain("expectedAccounts.bluesky mismatch");
   expect(process.exitCode).toBe(1);
 });
+
+it("fails when delivery of an expiry warning fails", async () => {
+  const cwd = await tempRepo();
+  const config = { ...await loadConfig(cwd), channels: ["linkedin"], linkedinVersion: "209901" };
+  const creds = credentials({ LINKEDIN_ACCESS_TOKEN: "fake", LINKEDIN_CLIENT_ID: "demo", LINKEDIN_CLIENT_SECRET: "fake", NTFY_TOPIC: "example" });
+  const notify = vi.fn(async () => false);
+  const api = createRecordingFetch();
+  const fetch = (url, init) => url.endsWith("introspectToken")
+    ? Response.json({ active: true, expires_at: Date.now() / 1000 + 300 })
+    : api.fetch(url, init);
+  await run({}, async () => ({ cwd, config, creds, notify }), fetch);
+  expect(notify).toHaveBeenCalledTimes(1);
+  expect(process.exitCode).toBe(1);
+});

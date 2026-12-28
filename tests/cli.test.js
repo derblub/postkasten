@@ -1,8 +1,10 @@
+import { tempRepo } from "./helpers.js";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { credentials, linkedinVersion } from "../src/config.js";
 import { createRecordingFetch } from "../src/dryrun.js";
 import { expiryWarning } from "../src/cli/doctor.js";
@@ -96,4 +98,27 @@ describe("examples", () => {
       expect(await readFile(root(f), "utf8")).not.toMatch(/npm ci\b/);
     }
   });
+});
+
+it.each(["doctor", "publish"])("%s checks the whole queue and optional notification requirement", async command => {
+  const cwd = await tempRepo();
+  const args = command === "doctor" ? [BIN, command] : [BIN, command, "--dry-run", "--now", "2020-01-01"];
+  const run = () => promisify(execFile)(process.execPath, args, { cwd, env: {} });
+  const config = join(cwd, "postkasten.config.json");
+  await writeFile(config, '{"channels":[],"notificationsRequired":true}');
+  await expect(run()).rejects.toMatchObject({ code: 1 });
+  await writeFile(config, '{"channels":[]}');
+  await run();
+  await writeFile(join(cwd, "posts/broken.md"), "missing front matter");
+  await expect(run()).rejects.toMatchObject({ code: 1 });
+});
+
+it("packs the CLI, its command modules and the library entry point offline", async () => {
+  const { stdout } = await promisify(execFile)("npm", ["pack", "--dry-run", "--json", "--offline", "--ignore-scripts"], {
+    cwd: root("."),
+  });
+  const [pkg] = JSON.parse(stdout);
+  expect(pkg.files.map(f => f.path)).toEqual(expect.arrayContaining([
+    "bin/postkasten.js", "src/index.js", "src/cli/doctor.js", "src/cli/publish.js", "src/accounts.js", "docs/ci.md",
+  ]));
 });

@@ -9,6 +9,7 @@ import { join } from "node:path";
 export const DEFAULT_CONFIG = {
   timezone: "Europe/Vienna",
   dueWindowHours: 12,
+  notificationsRequired: false,
   linkedinVersion: "202609",
   bskyService: "https://bsky.social",
   branch: "main",
@@ -33,6 +34,9 @@ export async function loadConfig(cwd) {
   }
   if (!/^\d{6}$/.test(String(config.linkedinVersion))) {
     throw new Error(`linkedinVersion must be YYYYMM, got ${config.linkedinVersion}`);
+  }
+  if (typeof config.notificationsRequired !== "boolean") {
+    throw new Error("notificationsRequired must be true or false");
   }
   const accounts = config.expectedAccounts;
   if (accounts !== undefined && (!accounts || typeof accounts !== "object" || Array.isArray(accounts) ||

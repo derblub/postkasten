@@ -98,7 +98,7 @@ Start from [`examples/content-repo`](examples/content-repo): copy it into a priv
 | `validate [--offline]` | Schema, offsets, lengths (3000 characters LinkedIn after escaping, 300 graphemes Bluesky, 280 weighted characters on X), forbidden phrases, link reachability, image and video checks |
 | `plan [--all]` | Upcoming posts as a calendar with their state per channel |
 | `publish [--dry-run] [--now ISO]` | Posts everything that is due. `--dry-run` previews redacted requests offline with placeholder link cards and leaves state unchanged |
-| `doctor` | Credentials, LinkedIn token expiry (warns at 14, 7, 3 and 1 days, urgent from 3), API version age, X account identity when enabled (paid read), open intents |
+| `doctor` | Offline queue validation, account identities, credentials, LinkedIn token expiry (warns at 14, 7, 3 and 1 days, urgent from 3), API version age, X account identity when enabled (paid read), open intents |
 | `x-login <account>` | Connect an X account locally via OAuth 2.0 and push encrypted state to the private content repository |
 | `linkedin auth` | Browser login, prints a 60-day token and the command to store it in CI |
 | `linkedin test-post` / `linkedin delete <urn>` | A connections-only post to check the rendering, and its removal |
@@ -111,6 +111,8 @@ Start from [`examples/content-repo`](examples/content-repo): copy it into a priv
 Run `postkasten doctor` to see which accounts will publish. Pin either or both with [`expectedAccounts`](docs/ci.md#expected-accounts) to catch a login for the wrong account before uploading.
 
 Credentials come from the environment: `LINKEDIN_ACCESS_TOKEN`, `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`, `BLUESKY_HANDLE`, `BLUESKY_APP_PASSWORD`, `NTFY_TOPIC` (optional, ntfy.sh notifications). An empty variable counts as unset. Settings live in `postkasten.config.json` (time zone, due window, LinkedIn API version, branch).
+
+Set `"notificationsRequired": true` to require `NTFY_TOPIC`. Both `doctor` and `publish` exit with status 1 for a missing required topic, failed delivery or an invalid queue file. A notification failure never retries a post.
 
 ## How publishing stays safe
 

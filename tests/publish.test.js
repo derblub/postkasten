@@ -1,3 +1,4 @@
+import { exitCode } from "../src/cli/publish.js";
 import { existsSync } from "node:fs";
 import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -14,7 +15,7 @@ const AT = "2026-09-29T08:30:00+02:00";
 const DUE = Date.parse("2026-09-29T06:31:00Z");
 const env = { LINKEDIN_ACCESS_TOKEN: "t", BLUESKY_HANDLE: "h.example", BLUESKY_APP_PASSWORD: "p" };
 
-async function run(dir, { nowMs = DUE, apiFetch, git = createNullGit(), notifications = [], creds = env, fetchResource = resourceFetch } = {}) {
+async function run(dir, { nowMs = DUE, apiFetch, git = createNullGit(), notifications = [], notify, creds = env, fetchResource = resourceFetch } = {}) {
   const recorder = createRecordingFetch();
   const summary = await publish({
     cwd: dir,
@@ -22,7 +23,7 @@ async function run(dir, { nowMs = DUE, apiFetch, git = createNullGit(), notifica
     creds: credentials(creds),
     nowMs,
     git,
-    notify: async (n) => { notifications.push(n); },
+    notify: notify ?? (async (n) => { notifications.push(n); }),
     fetch: apiFetch ?? recorder.fetch,
     fetchResource,
     log: () => {},
@@ -451,4 +452,27 @@ it("rechecks both channels on a rejected intent push", async () => {
   expect(summary.waiting).toHaveLength(2);
   expect(await readState(dir)).toEqual([]);
   expect(requests.some(r => /\/posts$|createRecord/.test(r.url))).toBe(false);
+});
+
+it.each(["rejected", "offline"])("fails the command on %s notifications without retrying published posts", async mode => {
+  const dir = await tempRepo();
+  const options = { creds: { ...env, NTFY_TOPIC: "example" }, notify: async () => {
+    if (mode === "offline") throw new Error("offline");
+    return false;
+  } };
+  const { summary, requests } = await run(dir, options);
+  expect(exitCode(summary)).toBe(1);
+  expect(summary.failed).toEqual([]);
+  expect(summary.published).toHaveLength(2);
+  expect(requests.filter(r => /\/posts$|createRecord/.test(r.url))).toHaveLength(2);
+  const again = await run(dir, options);
+  expect(again.requests).toEqual([]);
+  expect(exitCode(again.summary)).toBe(0);
+});
+
+it("checks notification requirements on the synced tree", async () => {
+  const dir = await tempRepo();
+  const git = { ...createNullGit(), preflight: () => writeFile(join(dir, "postkasten.config.json"),
+    '{"channels":[],"notificationsRequired":true}') };
+  expect(exitCode((await run(dir, { git })).summary)).toBe(1);
 });

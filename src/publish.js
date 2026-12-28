@@ -36,8 +36,17 @@ import { validate, readOptional } from "./validate.js";
  * @param {boolean} o.dryRun
  * @param {Function} o.log
  */
-export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: apiFetch, fetchResource, dryRun = false, log = () => {}, visibility = "PUBLIC", store = gitStore }) {
+export async function publish({ cwd, config, creds, nowMs, git, notify: send, fetch: apiFetch, fetchResource, dryRun = false, log = () => {}, visibility = "PUBLIC", store = gitStore }) {
   const summary = { published: [], failed: [], skipped: [], blocked: [], givenUp: [], invalid: [], invalidDue: [], disabled: [], candidates: 0 };
+  // Delivery errors affect the command result, never the state of a post.
+  const notify = async message => {
+    try {
+      if (await send(message) === false && creds.ntfyTopic) summary.notificationFailed = true;
+    } catch {
+      log("notification delivery failed");
+      summary.notificationFailed = true;
+    }
+  };
   const initial = config;
   const enabled = new Set(config.channels);
   const statePath = join(cwd, config.stateFile);
@@ -117,6 +126,10 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
     pass = await collect();
   }
   const { state, candidates } = pass;
+  if ((initial.notificationsRequired || config.notificationsRequired) && !creds.ntfyTopic) {
+    log("NTFY_TOPIC is required by notificationsRequired");
+    summary.notificationFailed = true;
+  }
 
   for (const { file, errors } of pass.invalid) {
     summary.invalid.push(file);

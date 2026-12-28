@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { createLinkedIn, introspectToken } from "../linkedin/client.js";
 import { createBluesky } from "../bluesky/client.js";
 import { parseState, openIntents } from "../state.js";
-import { readOptional } from "../validate.js";
+import { readOptional, validate } from "../validate.js";
 import { linkedinVersion } from "../config.js";
 import { context, log, out } from "./context.js";
 
@@ -28,6 +28,7 @@ export async function run(_args, getContext = context, fetch = globalThis.fetch,
   const { cwd, config, creds, notify } = await getContext();
   const findings = [];
   const problems = [];
+  let deliveryFailed = false;
 
   const enabled = new Set(config.channels);
 
@@ -45,12 +46,13 @@ export async function run(_args, getContext = context, fetch = globalThis.fetch,
         findings.push(`LinkedIn token valid until ${when} (${days.toFixed(1)} days)`);
         const warning = expiryWarning(days);
         if (warning) {
-          await notify({
+          const delivered = await notify({
             title: `LinkedIn token expires in ${warning.days} day(s)`,
             priority: warning.priority,
             tags: ["key"],
             message: `Valid until ${when}. Renew: postkasten linkedin auth, then update LINKEDIN_ACCESS_TOKEN in CI.`,
           });
+          if (delivered === false && creds.ntfyTopic) deliveryFailed = true;
         }
       }
     } catch (err) {
@@ -106,16 +108,29 @@ export async function run(_args, getContext = context, fetch = globalThis.fetch,
     }
   }
 
+  const queue = await validate({ cwd, config, online: false });
+  for (const problem of queue.problems) {
+    if (problem.level === "error" && problem.file !== "postkasten.config.json") {
+      problems.push(problem.file + ": " + problem.message);
+    }
+  }
+
   // Open intents
   const intents = openIntents(parseState(await readOptional(join(cwd, config.stateFile))));
   for (const i of intents) problems.push(`open intent: ${i.file} ${i.channel} since ${i.ts}`);
 
-  if (!creds.ntfyTopic) findings.push("NTFY_TOPIC not set: no notifications");
+  if (!creds.ntfyTopic) {
+    if (config.notificationsRequired) problems.push("NTFY_TOPIC is required by notificationsRequired");
+    else findings.push("NTFY_TOPIC not set: no notifications");
+  }
 
   for (const f of findings) out(`✓ ${f}`);
   for (const p of problems) out(`✗ ${p}`);
   if (problems.length) {
     await notify({ title: "postkasten doctor", priority: "high", tags: ["stethoscope"], message: problems.join("\n") });
+    process.exitCode = 1;
+  } else if (deliveryFailed) {
+    log("notification delivery failed");
     process.exitCode = 1;
   } else log("all good");
 }

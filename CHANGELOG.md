@@ -7,11 +7,13 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 
 - Optional `expectedAccounts` checks for LinkedIn and Bluesky. `doctor` shows the signed-in accounts.
+- Set `notificationsRequired` to require a notification topic in `doctor` and `publish`.
 
 ### Fixed
 
 - Recheck channel settings and limits after Git synchronization and before pushing an intent.
 - Resume slow LinkedIn and Bluesky video jobs without consuming an attempt or repeating the upload.
+- Report failed notification deliveries and invalid queue files through both commands’ exit codes.
 
 ## [0.4.0] - 2026-12-28
 

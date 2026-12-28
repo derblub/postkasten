@@ -28,7 +28,12 @@ export async function run(args) {
   if (dryRun) out(JSON.stringify({ summary, requests: recorder.requests }, null, 2));
   else log(`published ${summary.published.length}, failed ${summary.failed.length}, skipped ${summary.skipped.length}, blocked ${summary.blocked.length}, invalid and due ${summary.invalidDue.length}, waiting for a disabled channel ${summary.disabled.length}`);
   // Daily capacity and pending media are reported separately in summary.waiting.
-  process.exitCode = summary.failed.length || summary.blocked.length || summary.invalidDue.length ? 1 : 0;
+  process.exitCode = exitCode(summary);
+}
+
+export function exitCode(summary) {
+  return summary.failed.length || summary.blocked.length || summary.invalid.length || summary.invalidDue.length ||
+    summary.notificationFailed ? 1 : 0;
 }
 
 function withDryCreds(creds) {
