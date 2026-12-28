@@ -39,7 +39,7 @@ The parser understands scalars, channel blocks and media fields with two-space i
 
 ## Text only
 
-Choose the format separately for each channel. Keep the actual words in the Markdown sections.
+Choose the format separately for each channel. Keep the actual words in the Markdown sections. Use exactly one heading per configured channel in the post. Repeating `## linkedin` as `## LinkedIn` also counts as a duplicate.
 
 ```markdown
 ---

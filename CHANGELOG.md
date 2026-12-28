@@ -14,6 +14,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Recheck channel settings and limits after Git synchronization and before pushing an intent.
 - Resume slow LinkedIn and Bluesky video jobs without consuming an attempt or repeating the upload.
 - Report failed notification deliveries and invalid queue files through both commands’ exit codes.
+- Reject duplicate channel sections in a post, including mixed-case headings.
 
 ## [0.4.0] - 2026-12-28
 

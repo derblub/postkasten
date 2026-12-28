@@ -87,12 +87,13 @@ export function parsePost(source, file) {
 }
 
 function splitSections(body) {
-  const sections = {};
+  const sections = Object.create(null);
   let current = null;
   for (const line of body.split(/\r?\n/)) {
     const m = /^##\s+(\S+)\s*$/.exec(line);
     if (m) {
       current = m[1].toLowerCase();
+      if (Object.hasOwn(sections, current)) throw new Error(`duplicate section: ## ${current}`);
       sections[current] = "";
       continue;
     }

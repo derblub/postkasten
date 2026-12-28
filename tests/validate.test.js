@@ -65,3 +65,21 @@ ${"a".repeat(301)} https://pushingpixels.at/x
     }]);
   });
 });
+
+it.each(["linkedin", "bluesky", "x"])("rejects repeated %s sections regardless of case", async channel => {
+  const cwd = await tempRepo();
+  const file = "posts/repeated.md";
+  await writeFile(join(cwd, file), `---
+at: 2026-09-29T08:30:00+02:00
+${channel}:
+  text: true
+${channel === "x" ? "  account: example" : ""}
+---
+## ${channel}
+First
+## ${channel.toUpperCase()}
+Second
+`);
+  const result = await validate({ cwd, config: await loadConfig(cwd), online: false });
+  expect(result.problems).toContainEqual({ file, level: "error", message: "duplicate section: ## " + channel });
+});
