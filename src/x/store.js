@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { execFile } from "node:child_process";
+import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -36,11 +37,11 @@ export function unseal(userId, key, value) {
 
 // Use an isolated index so even an interrupted credential commit cannot be
 // included in the next publication commit. Only a fast-forward push wins.
-export function gitStore(cwd, config, userId) {
+export function gitStore(cwd, config, userId, execute = run) {
   if (!/^[1-9]\d{0,18}$/.test(userId) || !/^[\w][\w./-]*$/.test(config.branch)) throw new Error("Invalid X state destination");
   const path = "state/x-" + userId + ".json";
   const ref = "refs/heads/" + config.branch;
-  const command = async (args, env = process.env) => (await run("git", args, { cwd, env })).stdout.trim();
+  const command = async (args, env = process.env) => (await execute("git", args, { cwd, env })).stdout.trim();
   async function snapshot() {
     await command(["fetch", "--quiet", "origin", ref]);
     const head = await command(["rev-parse", "FETCH_HEAD"]);
@@ -60,9 +61,16 @@ export function gitStore(cwd, config, userId) {
         const file = join(dir, "sealed");
         await writeFile(file, next + "\n", { mode: 0o600 });
         const oid = await git("hash-object", "-w", file);
-        for (let attempt = 0; attempt < 2; attempt++) {
-          const { head, value } = await snapshot();
+        const attempts = 4;
+        for (let attempt = 0; attempt <= attempts; attempt++) {
+          if (attempt) await sleep(100 * 2 ** (attempt - 1));
+          const current = await snapshot().catch(() => null);
+          if (!current) continue;
+          const { head, value } = current;
+          // Even a push without an acknowledgement may have landed.
+          if (value === next) return;
           if (value !== expected) throw new Error("X state changed");
+          if (attempt === attempts) break;
           await git("read-tree", head);
           await git("update-index", "--add", "--cacheinfo", "100644", oid, path);
           const tree = await git("write-tree");
@@ -71,10 +79,11 @@ export function gitStore(cwd, config, userId) {
           try {
             await git("push", "-q", "-o", "ci.skip", "origin", commit + ":" + ref);
             return;
-          } catch (error) {
-            if (attempt) throw error;
+          } catch {
+            // Read origin again before retrying or reporting failure.
           }
         }
+        throw new Error("X state unconfirmed");
       } catch {
         throw new Error("Cannot persist X connection. Check origin and reconnect with postkasten x-login");
       } finally {

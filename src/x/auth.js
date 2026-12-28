@@ -12,25 +12,45 @@ function requireApp(app) {
   return stateKey(app.stateKey);
 }
 
+const oauthErrors = new Set([
+  "invalid_request", "invalid_client", "invalid_grant", "unauthorized_client",
+  "unsupported_grant_type", "invalid_scope", "temporarily_unavailable", "server_error",
+]);
+
+function validScope(scope) {
+  if (scope === undefined) return true;
+  if (typeof scope !== "string") return false;
+  const granted = new Set(scope.trim().split(/\s+/).map(s => s === "media.write" ? "media" : s));
+  const required = scopes.split(" ");
+  return granted.size === required.length && required.every(s => granted.has(s));
+}
+
 async function exchange(app, fetch, fields) {
   const start = Date.now();
+  const basic = Buffer.from(app.clientId + ":" + app.clientSecret).toString("base64");
+  let response;
   try {
-    const basic = Buffer.from(app.clientId + ":" + app.clientSecret).toString("base64");
-    const response = await fetch("https://api.x.com/2/oauth2/token", {
+    response = await fetch("https://api.x.com/2/oauth2/token", {
       method: "POST", redirect: "error", signal: AbortSignal.timeout(20000),
       headers: { authorization: "Basic " + basic },
       body: new URLSearchParams(fields),
     });
-    if (!response.ok) throw new Error();
-    const { access_token: access, refresh_token: refresh, expires_in: seconds, scope, token_type } = await response.json();
-    if (typeof access !== "string" || !access || typeof refresh !== "string" || !refresh || refresh === fields.refresh_token ||
-        !Number.isSafeInteger(seconds) || seconds <= 0 || !Number.isFinite(new Date(start + seconds * 1000).getTime()) ||
-        token_type?.toLowerCase() !== "bearer" ||
-        (scope !== undefined && scope.split(/\s+/).sort().join(" ") !== scopes.split(" ").sort().join(" "))) throw new Error();
-    return { access, refresh, expires: start + seconds * 1000 };
   } catch {
-    throw new Error("X token exchange failed. Reconnect with postkasten x-login");
+    throw new Error("X token exchange failed (network or timeout)");
   }
+  const data = await response.json().catch(() => null);
+  const known = oauthErrors.has(data?.error) ? data.error : undefined;
+  if (!response.ok || known) {
+    const message = "X token exchange failed (HTTP " + response.status + (known ? " " + known : "") + ")";
+    throw Object.assign(new Error(message), { invalidGrant: known === "invalid_grant" });
+  }
+  const { access_token: access, refresh_token: refresh, expires_in: seconds, scope, token_type } = data ?? {};
+  if (typeof access !== "string" || !access || typeof refresh !== "string" || !refresh || refresh === fields.refresh_token ||
+      !Number.isSafeInteger(seconds) || seconds <= 0 || !Number.isFinite(new Date(start + seconds * 1000).getTime()) ||
+      typeof token_type !== "string" || token_type.toLowerCase() !== "bearer" || !validScope(scope)) {
+    throw new Error("Invalid X token response (HTTP " + response.status + ")");
+  }
+  return { access, refresh, expires: start + seconds * 1000 };
 }
 
 export async function connect({ app, store, userId, fetch, show, port = 8765, timeout = 300000 }) {
@@ -65,7 +85,7 @@ export async function connect({ app, store, userId, fetch, show, port = 8765, ti
       show(origin + "/");
     });
     const tokens = await exchange(app, fetch, { grant_type: "authorization_code", code, redirect_uri: redirect, code_verifier: verifier });
-    await createX({ fetch, token: tokens.access }).verify(userId);
+    await createX({ fetch, token: tokens.access }).verify(userId, { login: true });
     await store.replace(previous, seal(userId, key, tokens));
   } finally {
     clearTimeout(timer);
@@ -82,16 +102,18 @@ export async function sessionX({ app, userId, store, fetch, doctor = false }) {
     return { expires: tokens.expires, expired: true };
   }
   if (!doctor && tokens.expires <= Date.now() + 300000) {
-    // Replace the spent generation with a unique durable marker *before*
-    // exchange. A crash or uncertain write leaves no token to retry.
     const marker = JSON.stringify({ reconnect: random() });
+    await store.replace(previous, marker);
     try {
-      await store.replace(previous, marker);
       tokens = await exchange(app, fetch, { grant_type: "refresh_token", refresh_token: tokens.refresh });
-      await store.replace(marker, seal(userId, key, tokens));
-    } catch {
-      throw new Error("X rotation could not be confirmed. Check for an active run. Reconnect with postkasten x-login");
+    } catch (error) {
+      if (error.invalidGrant) throw new Error(error.message + ". Reconnect with postkasten x-login");
+      // Restore only while we still own the reservation. The publisher caches
+      // the rejected session for the rest of this run.
+      await store.replace(marker, previous);
+      throw error;
     }
+    await store.replace(marker, seal(userId, key, tokens));
   }
   const client = createX({ fetch, token: tokens.access });
   await client.verify(userId);

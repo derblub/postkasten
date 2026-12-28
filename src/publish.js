@@ -229,7 +229,8 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
       const n = failures + 1;
       log(`failed ${label}: ${err.message}`);
       try {
-        await record({ file: post.file, channel, status: "failed", at: post.at, error: err.message }, recheck);
+        const discard = channel === "x" && err.failedMediaId ? { failedMediaId: err.failedMediaId } : {};
+        await record({ file: post.file, channel, status: "failed", at: post.at, error: err.message, ...discard }, recheck);
       } catch (stateErr) {
         if (stateErr instanceof XWait) throw stateErr;
         await notify({ title: "postkasten: state lost", priority: "high", tags: ["rotating_light"], message: `${label} failed (${err.message}) and the failed line could not be pushed: ${stateErr.message}` });
@@ -265,16 +266,19 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
           // A connection problem belongs to the account, not the post.
           summary.failed.push({ file: post.file, channel, error: error.message });
           log(label + " " + error.message);
-          await notify({ title: "postkasten: X " + cp.account, priority: "high", message: error.message });
+          await once("notify/x/" + cp.account, () => notify({
+            title: "postkasten: X " + cp.account, priority: "high", message: error.message,
+          }));
           continue;
         }
         body = { text };
         if (cp.assets) {
           const media_ids = [];
           for (const asset of cp.assets) {
-            const resume = state.findLast(e => e.status === "processing" && e.channel === "x" &&
+            const job = state.findLast(e => e.status === "processing" && e.channel === "x" &&
               e.userId === slot.userId && e.file === post.file && e.oid === asset.oid && e.at === post.at &&
               (!e.expires || e.expires > clock()));
+            const resume = job && !state.some(e => e.channel === "x" && e.failedMediaId === job.id) ? job : undefined;
             const checkpoint = (id, seconds) => record({
               file: post.file, channel, at: post.at, userId: slot.userId, status: "processing", oid: asset.oid, id,
               expires: Number.isSafeInteger(seconds) ? clock() + seconds * 1000 : null,

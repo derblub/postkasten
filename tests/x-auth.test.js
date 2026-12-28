@@ -1,6 +1,8 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { createHash, randomBytes } from "node:crypto";
 import { expect, it, vi } from "vitest";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { connect, scopes, sessionX } from "../src/x/auth.js";
@@ -84,16 +86,15 @@ it("consumes a generation once and stores its replacement before the first API c
   expect(api.mock.calls.filter(([url]) => url.endsWith("/token"))).toHaveLength(1);
 });
 
-it.each(["rejected", "interrupted", "save"])("leaves a durable reconnect marker when refresh is %s", async phase => {
+it.each(["rejected", "save"])("leaves a durable reconnect marker when refresh is %s", async phase => {
   const store = memory();
   const api = vi.fn(async url => {
-    if (phase === "rejected") return Response.json({ detail: "private" }, { status: 400 });
-    if (phase === "interrupted") throw new Error("private");
+    if (phase === "rejected") return Response.json({ error: "invalid_grant", detail: "private" }, { status: 400 });
     store.replace.mockRejectedValueOnce(new Error("Reconnect"));
     return mock(url);
   });
   const run = () => sessionX({ app, userId, store, fetch: api });
-  await expect(run()).rejects.toThrow(/Reconnect/);
+  await expect(run()).rejects.toThrow(phase === "rejected" ? /HTTP 400 invalid_grant.*Reconnect/ : /Reconnect/);
   await expect(run()).rejects.toThrow(/Reconnect/);
   expect(api).toHaveBeenCalledOnce();
   expect(JSON.parse(await store.read()).reconnect).toBeTruthy();
@@ -164,4 +165,76 @@ it("publishes through the Git intent path after a rotation advanced origin", asy
     expect((await publish(options)).published).toHaveLength(0);
     expect(unseal(userId, key, git(remote, "show", "main:state/x-123.json")).refresh).toBe("second");
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it.each([
+  [429, "temporarily_unavailable", "HTTP 429 temporarily_unavailable"],
+  [503, "internal text", "HTTP 503"],
+  [401, "invalid_client", "HTTP 401 invalid_client"],
+  [0, "", "network or timeout"],
+])("restores the sealed generation after %i and reports only known names", async (status, error, expected) => {
+  const store = memory();
+  const api = vi.fn(async () => {
+    if (!status) throw new Error("private");
+    return Response.json({ error, error_description: "private" }, { status });
+  });
+  await expect(sessionX({ app, store, userId, fetch: api })).rejects.toMatchObject({ message: "X token exchange failed (" + expected + ")" });
+  expect(await store.read()).toBe(expired);
+  expect(api).toHaveBeenCalledOnce();
+  await sessionX({ app, store, userId, fetch: mock });
+  expect(unseal(userId, key, await store.read()).refresh).toBe("second");
+});
+
+it("accepts either media scope spelling but no additional grants", async () => {
+  for (const media of ["media", "media.write", "media extra"]) {
+    const store = memory();
+    const fetch = async url => url.endsWith("/token")
+      ? Response.json({ ...result, scope: scopes.replace("media", media) }) : mock(url);
+    const attempt = sessionX({ app, store, userId, fetch });
+    if (media.includes("extra")) await expect(attempt).rejects.toThrow(/Invalid X token response/);
+    else expect((await attempt).expires).toBeGreaterThan(Date.now());
+  }
+});
+
+it("explains which account to reconnect after approving a different profile", async () => {
+  const store = memory();
+  const link = Promise.withResolvers();
+  const attempt = connect({ app, store, userId: "456", port: 0, show: link.resolve, fetch: mock });
+  const check = expect(attempt).rejects.toThrow(/Reconnect the account accidentally approved/);
+  const redirect = await fetch(await link.promise, { redirect: "manual" });
+  const params = new URL(redirect.headers.get("location")).searchParams;
+  await fetch(params.get("redirect_uri") + "?state=" + params.get("state") + "&code=test");
+  await check;
+  expect(store.replace).not.toHaveBeenCalled();
+});
+
+it("checks origin after lost acknowledgements and retries storing a new generation", async () => {
+  const root = await mkdtemp(join(tmpdir(), "x-confirm-"));
+  try {
+    git(root, "init", "--bare", "-b", "main", "origin");
+    git(join(root, "origin"), "config", "receive.advertisePushOptions", "true");
+    git(root, "clone", "origin", "one");
+    const cwd = join(root, "one");
+    git(cwd, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-m", "seed");
+    git(cwd, "push", "origin", "main");
+    await gitStore(cwd, DEFAULT_CONFIG, userId).replace(null, expired);
+    const execute = promisify(execFile);
+    let pushes = 0;
+    const store = gitStore(cwd, DEFAULT_CONFIG, userId, async (bin, args, opts) => {
+      if (args[0] !== "push") return execute(bin, args, opts);
+      pushes++;
+      if (pushes === 1 || pushes === 4) await execute(bin, args, opts);
+      throw new Error("no acknowledgement");
+    });
+    const api = vi.fn(mock);
+    await sessionX({ app, userId, store, fetch: api });
+    expect(pushes).toBe(4);
+    expect(api.mock.calls.filter(([url]) => url.endsWith("/token"))).toHaveLength(1);
+    expect(unseal(userId, key, await store.read()).refresh).toBe("second");
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it("documents the approximate refresh lifetime and reconnection command", async () => {
+  const guide = await readFile(new URL("../docs/x-setup.md", import.meta.url), "utf8");
+  expect(guide).toMatch(/about six months for an unused refresh token.*postkasten x-login/);
 });

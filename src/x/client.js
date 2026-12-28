@@ -46,6 +46,7 @@ export function createX({ fetch, token, processingMs = 300000 }) {
     try {
       while (resume || (info && info.state !== "succeeded")) {
         if (!resume) {
+          if (info.state === "failed") throw Object.assign(new Error("X media processing failed"), { failedMediaId: media });
           if (!["pending", "in_progress"].includes(info.state)) throw new Error("X media processing failed");
           const delay = info.check_after_secs ?? 2;
           if (!Number.isSafeInteger(delay) || delay < 0 || delay > processingMs / 1000) throw new XWait("media processing");
@@ -53,7 +54,7 @@ export function createX({ fetch, token, processingMs = 300000 }) {
         }
         resume = false;
         const data = await request("media/upload?media_id=" + media, undefined, { signal });
-        if (id(data) !== media || !data.processing_info) throw new Error("X media status unknown");
+        if (id(data) !== media || data.processing_info === null) throw new Error("X media status unknown");
         info = data.processing_info;
       }
     } catch (error) {
@@ -91,8 +92,11 @@ export function createX({ fetch, token, processingMs = 300000 }) {
   }
 
   return {
-    async verify(userId) {
-      if (id(await request("users/me")) !== userId) throw new Error("X account mismatch");
+    async verify(userId, { login = false } = {}) {
+      if (id(await request("users/me")) !== userId) {
+        const hint = login ? ". Reconnect the account accidentally approved in the browser, then retry with the intended profile" : "";
+        throw new Error("X account mismatch" + hint);
+      }
     },
     upload,
     async createPost(body, key) {

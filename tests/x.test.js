@@ -155,7 +155,7 @@ it("rechecks the remaining link allowance on a concurrent git push", async () =>
   expect(api).toHaveBeenCalledOnce();
 });
 
-it.each(["image", "video"])("previews a committed %s with alt text, without credentials or network", async kind => {
+async function setupMedia(kind) {
   const video = kind === "video";
   const name = video ? "v.mp4" : "i.png";
   const meta = video ? "video:\n    file: media/v.mp4\n    alt: Demo" : "images:\n    - file: media/i.png\n      alt: Demo";
@@ -166,6 +166,11 @@ it.each(["image", "video"])("previews a committed %s with alt text, without cred
     ...(video ? ["-c:v", "libx264"] : ["-frames:v", "1"]), "posts/media/" + name], { cwd });
   git(cwd, "add", "posts");
   git(cwd, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "Media");
+}
+
+it.each(["image", "video"])("previews a committed %s with alt text, without credentials or network", async kind => {
+  await setupMedia(kind);
+  const video = kind === "video";
   const recorder = createRecordingFetch();
   expect((await run(recorder.fetch, { dryRun: true, creds: {} })).published).toHaveLength(1);
   expect(recorder.requests[0].body.media_category).toBe(video ? "tweet_video" : "tweet_image");
@@ -324,4 +329,49 @@ it("keeps LinkedIn and Bluesky running if rotated credentials cannot be saved", 
   expect(result.published.map(p => p.channel)).toEqual(["linkedin", "bluesky"]);
   expect(recorder.requests.some(r => r.url.includes("api.x.com"))).toBe(false);
   expect((await readState(cwd)).some(e => e.channel === "x")).toBe(false);
+});
+
+it("reports one connection error per account and never exchanges again in the same run", async () => {
+  await setup();
+  await writeFile(join(cwd, "posts/b.md"), input());
+  await writeFile(join(cwd, "posts/c.md"), input("other"));
+  const old = id => seal(id, stateKey(app.stateKey), { access: "old", refresh: "first", expires: 0 });
+  const original = { "123": old("123"), "456": old("456") };
+  const saved = { ...original };
+  const notify = vi.fn();
+  const api = vi.fn(async () => Response.json({ error: "invalid_client" }, { status: 401 }));
+  const result = await run(api, { notify, store: (_, __, id) => ({
+    read: async () => saved[id],
+    replace: async (before, after) => {
+      expect(saved[id]).toBe(before);
+      saved[id] = after;
+    },
+  }) });
+  expect(saved).toEqual(original);
+  expect(result.failed).toHaveLength(3);
+  expect(api).toHaveBeenCalledTimes(2);
+  expect(notify.mock.calls.map(([n]) => n.title)).toEqual(["postkasten: X abc", "postkasten: X other"]);
+});
+
+it("starts a fresh upload after a resumed video fails", async () => {
+  await setupMedia("video");
+  const recorder = createRecordingFetch();
+  const api = async (url, init) => {
+    if (url.endsWith("/me")) return Response.json({ data: { id: "123" } });
+    if (url.endsWith("/1/finalize")) return Response.json({ data: { id: "1", processing_info: { state: "pending", check_after_secs: 600 } } });
+    if (url.endsWith("?media_id=1")) return Response.json({ data: { id: "1", processing_info: { state: "failed" } } });
+    return recorder.fetch(url, init);
+  };
+  expect((await run(api)).waiting).toHaveLength(1);
+  expect((await run(api)).failed).toHaveLength(1);
+  expect((await run(api)).published).toHaveLength(1);
+  expect(recorder.requests.filter(r => r.url.endsWith("/initialize"))).toHaveLength(2);
+  expect(recorder.requests.at(-1).body.media.media_ids).toEqual(["2"]);
+});
+
+it("accepts a matching status without processing info and still checks the media ID", async () => {
+  const upload = id => createX({ token: "mock", fetch: async () => Response.json({ data: { id } }) })
+    .upload({ alt: "Demo" }, null, { resume: { id: "7" } });
+  await expect(upload("7")).resolves.toBe("7");
+  await expect(upload("8")).rejects.toThrow(/status unknown/);
 });
