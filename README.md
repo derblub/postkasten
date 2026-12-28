@@ -32,7 +32,7 @@
 
 ---
 
-Posts are Markdown files, the publish log is a JSONL file next to them, and a cron job (GitLab schedule, GitHub Actions, plain crontab) runs `postkasten publish` every few minutes. No database, no service to keep alive, no runtime dependencies.
+Posts are Markdown files, the publish log is a JSONL file next to them, and a cron job (GitLab schedule, GitHub Actions, plain crontab) runs `postkasten publish` every few minutes. No database, no service to keep alive, no runtime npm dependencies.
 
 Channels: **LinkedIn** (personal profile, via the official Posts API) and **Bluesky** (AT Protocol). Neither platform schedules posts server-side, so the scheduler has to live somewhere; this puts it where your text already is.
 
@@ -63,6 +63,19 @@ English text for Bluesky, 300 graphemes at most. The link card comes from `link`
 
 Title, description and image of the link card are read from the page's Open Graph tags at publish time (LinkedIn does not scrape links posted through its API). Override them per channel with `title`, `description`, `image`.
 
+### Images and video (unreleased)
+
+Each channel can use a link card, an image list or one video. For example, replace the Bluesky front matter block with this one and put any URL in the text.
+
+```yaml
+bluesky:
+  images:
+    - file: media/preview.png
+      alt: "The editor shows a two-column document."
+```
+
+Install FFmpeg with `ffprobe` for native media. Commit the files next to the post or in a subdirectory before validating. LinkedIn accepts up to 20 images and Bluesky up to four. Both support MP4 video and captions. See the [video and gallery example](examples/native-media.md) and [format, limits and API references](docs/post-format.md#native-media).
+
 ## Install
 
 Node 24 or newer.
@@ -78,7 +91,7 @@ Start from [`examples/content-repo`](examples/content-repo): copy it into a priv
 
 | Command | What it does |
 | --- | --- |
-| `validate [--offline]` | Schema, offsets, lengths (3000 characters LinkedIn after escaping, 300 graphemes Bluesky), forbidden phrases, link reachability, image type and size |
+| `validate [--offline]` | Schema, offsets, lengths (3000 characters LinkedIn after escaping, 300 graphemes Bluesky), forbidden phrases, link reachability, image and video checks |
 | `plan [--all]` | Upcoming posts as a calendar with their state per channel |
 | `publish [--dry-run] [--now ISO]` | Posts everything that is due. `--dry-run` prints every request it would send, redacted, and touches nothing |
 | `doctor` | Credentials, LinkedIn token expiry (warns at 14, 7, 3 and 1 days, urgent from 3), API version age, open intents |
@@ -97,7 +110,7 @@ Credentials come from the environment: `LINKEDIN_ACCESS_TOKEN`, `LINKEDIN_CLIENT
 The hard part of a git-backed scheduler is "posted, but the state never made it back". LinkedIn does not let an app read its own posts, so the log has to be right by construction:
 
 1. **Preflight.** Before anything is posted or reported: fetch, check out the branch, `git push --dry-run -o ci.skip`, then read queue and state again from the synced tree. If the push would fail, nothing is posted.
-2. **Intent first.** For every (post, channel), everything that cannot create a post (Open Graph fetch, login) happens first. Then an `intent` line is committed and pushed; if another run pushed one for the same item in the meantime, this run stops. Then the post goes out. Then a `published` line is committed and pushed. If that last push fails, a "state lost" notification carries the id and the `resolve` command.
+2. **Intent first.** For every (post, channel), everything that cannot create a post (Open Graph fetch, login, uploads and up to five minutes of video processing checks) happens first. Then an `intent` line is committed and pushed; if another run pushed one for the same item in the meantime, this run stops. Then the post goes out. Then a `published` line is committed and pushed. If that last push fails, a "state lost" notification carries the id and the `resolve` command.
 3. **An open intent blocks.** If a run finds an `intent` without a result, it does not post that item again; it sends a notification and waits for `resolve`. A create request whose outcome is unknown (network error, timeout, 5xx, 408, 429) leaves its intent open the same way instead of retrying.
 4. **Bluesky is double-checked** against the account's recent posts before posting.
 5. **Overdue posts are skipped**, not dumped: anything more than `dueWindowHours` (default 12) past its time gets a `skipped` line and a notification. Re-date it to post it.

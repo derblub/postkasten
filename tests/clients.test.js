@@ -43,7 +43,7 @@ describe("timeouts", () => {
     const signals = [];
     const fetch = async (url, init) => {
       signals.push(init?.signal);
-      if (url.includes("initializeUpload")) return json(200, { value: { uploadUrl: "https://up.example/x", image: "urn:li:image:1" } });
+      if (url.includes("initializeUpload")) return json(200, { value: { uploadUrl: "https://www.linkedin.com/dms-uploads/x", image: "urn:li:image:1" } });
       if (url.includes("accessToken")) return json(200, { access_token: "t", expires_in: 60 });
       if (url.includes("introspectToken")) return json(200, { active: true });
       return new Response("", { status: 201 });

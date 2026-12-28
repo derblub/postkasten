@@ -1,3 +1,4 @@
+import { mediaLabel } from "../media.js";
 import { readOptional } from "../validate.js";
 import { loadQueue } from "../queue.js";
 import { parseState, resolveStatus } from "../state.js";
@@ -16,7 +17,8 @@ export async function run(args) {
     const cells = Object.keys(post.channels).map((ch) => {
       const s = resolveStatus(state, post.file, ch, post.at);
       const mark = { published: "✓", pending: post.atMs <= now ? "⏳" : "·", blocked: "⚠", given_up: "✗", skipped: "↷" }[s.status];
-      return `${mark} ${ch}${config.channels.includes(ch) || s.status === "published" ? "" : " (off)"}`;
+      const media = mediaLabel(post.channels[ch]);
+      return `${mark} ${ch}${config.channels.includes(ch) || s.status === "published" ? "" : " (off)"}` + (media ? " [" + media + "]" : "");
     });
     const done = Object.keys(post.channels).every((ch) => resolveStatus(state, post.file, ch, post.at).status === "published");
     if (done && !args.values.all) continue;

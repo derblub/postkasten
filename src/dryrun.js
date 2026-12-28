@@ -28,6 +28,7 @@ function describeBody(body) {
   if (typeof body === "string") {
     try { return redact(JSON.parse(body)); } catch { return body; }
   }
+  if (body instanceof FormData) return { captions: { bytes: body.get("file").size } };
   if (body instanceof URLSearchParams) return redact(Object.fromEntries(body));
   if (body?.byteLength !== undefined) return { bytes: body.byteLength };
   return String(body);
@@ -38,15 +39,34 @@ function fakeResponse(url, init) {
     new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json", ...headers } });
   if (url.includes("/v2/userinfo")) return json({ sub: "DRYRUN", name: "Dry Run" });
   if (url.includes("/rest/images?action=initializeUpload")) {
-    return json({ value: { uploadUrl: "https://dryrun.invalid/upload", image: "urn:li:image:DRYRUN" } });
+    return json({ value: { uploadUrl: "https://www.linkedin.com/dms-uploads/dryrun/upload", image: "urn:li:image:DRYRUN" } });
   }
-  if (url.startsWith("https://dryrun.invalid/upload")) return new Response("", { status: 201 });
+  if (url.includes("/rest/videos?action=initializeUpload")) {
+    const { fileSizeBytes } = JSON.parse(init.body).initializeUploadRequest;
+    return json({ value: {
+      video: "urn:li:video:DRYRUN", uploadToken: "",
+      uploadInstructions: [{ firstByte: 0, lastByte: fileSizeBytes - 1, uploadUrl: "https://www.linkedin.com/dms-uploads/dryrun/upload/video" }],
+      captionsUploadUrl: "https://www.linkedin.com/dms-uploads/dryrun/upload/captions",
+      thumbnailUploadUrl: "https://www.linkedin.com/dms-uploads/dryrun/upload/thumbnail",
+    } });
+  }
+  if (url.includes("/rest/videos?action=finalizeUpload")) return json({});
+  if (url.includes("/rest/videos/")) return json({ status: "AVAILABLE" });
+  if (url.startsWith("https://www.linkedin.com/dms-uploads/dryrun/upload")) return new Response("", { status: 201, headers: { etag: "part" } });
   if (url.includes("/rest/posts")) {
     if (init.method === "DELETE") return new Response(null, { status: 204 });
     return new Response("", { status: 201, headers: { "x-restli-id": "urn:li:share:DRYRUN" } });
   }
   if (url.includes("createSession")) return json({ did: "did:plc:dryrun", handle: "dryrun.invalid", accessJwt: "dry", refreshJwt: "dry" });
-  if (url.includes("uploadBlob")) return json({ blob: { $type: "blob", ref: { $link: "bafydryrun" }, mimeType: "image/png", size: 1 } });
+  if (url.includes("getServiceAuth")) return json({ token: "dry" });
+  if (url.includes("uploadVideo")) return json({ jobStatus: { jobId: "dryrun", state: "JOB_STATE_CREATED" } });
+  if (url.includes("getJobStatus")) return json({ jobStatus: {
+    jobId: "dryrun", state: "JOB_STATE_COMPLETED",
+    blob: { $type: "blob", ref: { $link: "bafyvideo" }, mimeType: "video/mp4", size: 1 },
+  } });
+  if (url.includes("uploadBlob")) return json({ blob: {
+    $type: "blob", ref: { $link: "bafydryrun" }, mimeType: init.headers["content-type"], size: init.body.byteLength,
+  } });
   if (url.includes("getAuthorFeed")) return json({ feed: [] });
   if (url.includes("createRecord")) return json({ uri: "at://did:plc:dryrun/app.bsky.feed.post/dryrun", cid: "bafydryrun" });
   if (url.includes("getRecord")) return json({ uri: "at://did:plc:dryrun/app.bsky.actor.profile/self", cid: "bafyprofile", value: { $type: "app.bsky.actor.profile", displayName: "Old" } });

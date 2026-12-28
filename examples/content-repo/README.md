@@ -7,7 +7,8 @@ Post queue for [postkasten](https://github.com/derblub/postkasten). One Markdown
 1. Copy an existing file in `posts/`, name it `YYYY-MM-DD-topic.md`.
 2. Set `at` with the local offset (`+02:00` in summer, `+01:00` in winter; `validate` checks it).
 3. Write the `## linkedin` and `## bluesky` sections. Leave a channel out by removing both its front matter block and its section.
-4. `npm run validate`, commit, push. The push pipeline validates again.
+4. For images or video, follow [the media example](../native-media.md). Install FFmpeg and commit the referenced files under `posts/` first.
+5. `npm run validate`, commit, push. The push pipeline validates again.
 
 The post goes out in the first 15-minute slot after `at`. Never rename a file after it was published: the file name is its identity in `state/published.jsonl`.
 

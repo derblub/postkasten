@@ -1,3 +1,4 @@
+import { uploadVideo } from "./video.js";
 import { ApiError, shortBody } from "../errors.js";
 
 export const LINKEDIN_API = "https://api.linkedin.com";
@@ -11,7 +12,7 @@ export function createLinkedIn({ fetch: fetchImpl = globalThis.fetch, token, ver
   if (!token) throw new Error("LinkedIn access token is missing (LINKEDIN_ACCESS_TOKEN)");
   if (!/^\d{6}$/.test(String(version))) throw new Error(`LinkedIn-Version must be YYYYMM, got ${version}`);
 
-  async function request(method, path, { body, headers = {}, raw = false } = {}) {
+  async function request(method, path, { body, headers = {}, raw = false, signal } = {}) {
     const res = await fetchImpl(`${base}${path}`, {
       method,
       headers: {
@@ -22,10 +23,10 @@ export function createLinkedIn({ fetch: fetchImpl = globalThis.fetch, token, ver
         ...headers,
       },
       body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS),
     });
     const text = await res.text();
-    if (!res.ok) throw new ApiError("LinkedIn", res.status, shortBody(text), `${method} ${path}`);
+    if (!res.ok) throw new ApiError("LinkedIn", res.status, path.startsWith("/rest/videos") ? "" : shortBody(text), `${method} ${path}`);
     let json = null;
     if (text) {
       try { json = JSON.parse(text); } catch { json = null; }
@@ -33,7 +34,25 @@ export function createLinkedIn({ fetch: fetchImpl = globalThis.fetch, token, ver
     return { status: res.status, headers: res.headers, json, text };
   }
 
+  async function upload(url, body, headers = {}, method = "PUT") {
+    const target = new URL(url);
+    if (target.origin !== "https://www.linkedin.com" || target.username || target.password ||
+        !/^\/dms-(?:mpf-)?uploads\//.test(target.pathname)) {
+      throw new Error("invalid LinkedIn upload URL");
+    }
+    const res = await fetchImpl(url, {
+      method, body, redirect: "error", signal: AbortSignal.timeout(60000),
+      headers: {
+        ...(body instanceof FormData ? {} : { "content-type": "application/octet-stream" }),
+        ...headers,
+      },
+    });
+    if (!res.ok) throw new ApiError("LinkedIn", res.status, "", "media upload");
+    return res;
+  }
+
   return {
+    uploadVideo: (owner, bytes, options = {}) => uploadVideo(request, upload, owner, bytes, options),
     /** OpenID Connect userinfo; `sub` is the member id behind `urn:li:person:{sub}`. */
     async userinfo() {
       const { json } = await request("GET", "/v2/userinfo");
@@ -49,13 +68,7 @@ export function createLinkedIn({ fetch: fetchImpl = globalThis.fetch, token, ver
       const uploadUrl = json?.value?.uploadUrl;
       const image = json?.value?.image;
       if (!uploadUrl || !image) throw new Error("LinkedIn initializeUpload returned no uploadUrl/image");
-      const put = await fetchImpl(uploadUrl, {
-        method: "PUT",
-        headers: { authorization: `Bearer ${token}`, "content-type": contentType },
-        body: bytes,
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-      });
-      if (!put.ok) throw new ApiError("LinkedIn", put.status, shortBody(await put.text()), "PUT image");
+      await upload(uploadUrl, bytes, { "content-type": contentType, authorization: "Bearer " + token });
       return image;
     },
 

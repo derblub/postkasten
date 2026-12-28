@@ -1,3 +1,4 @@
+import { uploadVideo } from "./video.js";
 import { ApiError, shortBody } from "../errors.js";
 
 const TIMEOUT_MS = 30_000;
@@ -35,8 +36,10 @@ export function createBluesky({ fetch: fetchImpl = globalThis.fetch, service = "
     get session() {
       return session;
     },
+    uploadVideo: bytes => uploadVideo(fetchImpl, xrpc, session, base, bytes),
     async uploadBlob(bytes, contentType) {
       const { blob } = await xrpc("POST", "com.atproto.repo.uploadBlob", { body: bytes, contentType });
+      if (!blob) throw new Error("Bluesky uploadBlob returned no blob");
       return blob;
     },
     async createPost(record) {

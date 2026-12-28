@@ -11,9 +11,9 @@ An `app.bsky.feed.post` record with:
 
 - `text` (at most 300 graphemes), `langs` (`bluesky.lang`, default `en`), `createdAt` = time of publishing
 - `facets` for hashtags and any links in the text, with UTF-8 byte offsets
-- an `app.bsky.embed.external` card from `link`: title and description from the page's Open Graph tags (or overrides), thumbnail uploaded as a blob (PNG/JPEG under 1 MB)
+- [native images or video](post-format.md#native-media), or an `app.bsky.embed.external` card from `link`: title and description from the page's Open Graph tags (or overrides), thumbnail uploaded as a blob (PNG/JPEG under 1 MB)
 
-Before posting, the account's last 50 posts are checked; a post with the same text and (if the new post has a link) the same card URL counts as already published. Sharing a link again with new text posts normally.
+The last 50 posts are checked for matching text and the same card URL or native media embed. Sharing a link again with new text posts normally.
 
 ## Profile
 

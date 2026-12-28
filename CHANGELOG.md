@@ -6,10 +6,15 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Native images, galleries and MP4 video on LinkedIn and Bluesky, with required alt text, optional captions and custom LinkedIn video thumbnails.
+- Offline Git and media checks using `ffprobe`, filenames in `plan` and simulated uploads in dry runs.
+
 - The tests run in GitHub Actions on Node 24 and 26, together with `npm run lint`. Dependabot proposes updates of the actions and the npm packages once a month.
 - Issue and pull request templates, a contributing guide, a code of conduct and a security policy.
 
 ### Changed
+
+- Uploads and video processing finish before the publish intent is recorded. Failed uploads cannot close a concurrent publisher's intent.
 
 - Vitest 5 instead of 3 for the tests.
 

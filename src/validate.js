@@ -1,3 +1,4 @@
+import { inspectMedia } from "./media.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { loadQueue } from "./queue.js";
@@ -40,6 +41,16 @@ export async function validate({ cwd, config, online = true, fetch: fetchImpl = 
       add(post.file, "error", `\`at\` has offset ${post.offset}, but ${config.timezone} is ${expected} at that time`);
     }
     for (const [channel, cp] of Object.entries(post.channels)) {
+      if (cp.images || cp.video) {
+        try {
+          cp.assets = await inspectMedia(cwd, post.file, channel, cp);
+          for (const asset of cp.assets) {
+            for (const rule of checkRules(asset.alt, rules)) add(post.file, "error", channel + ": alt contains " + describeRule(rule));
+          }
+        } catch (err) {
+          add(post.file, "error", channel + ": " + err.message);
+        }
+      }
       for (const key of ["text", "title", "description"]) {
         if (typeof cp[key] !== "string") continue;
         const what = key === "text" ? "text" : `${channel}.${key}`;
@@ -55,7 +66,7 @@ export async function validate({ cwd, config, online = true, fetch: fetchImpl = 
           add(post.file, "error", `linkedin: ${escaped.length} characters after escaping, limit is ${LINKEDIN_MAX_COMMENTARY}`);
         }
         const urls = findUrls(cp.text).map((u) => u.url);
-        if (!urls.some((u) => u.replace(/\/$/, "") === cp.link.replace(/\/$/, ""))) {
+        if (cp.link && !urls.some((u) => u.replace(/\/$/, "") === cp.link.replace(/\/$/, ""))) {
           add(post.file, "warning", "linkedin: text does not contain the card link (LinkedIn shows card and text link differently in reach)");
         }
         if (/(^|\s)pushingpixels\.at\//.test(cp.text) || /(^|\s)[a-z0-9-]+\.[a-z]{2,}\/\S/.test(cp.text)) {
@@ -65,7 +76,7 @@ export async function validate({ cwd, config, online = true, fetch: fetchImpl = 
       if (channel === "bluesky") {
         const n = countGraphemes(cp.text);
         if (n > BLUESKY_MAX_GRAPHEMES) add(post.file, "error", `bluesky: ${n} graphemes, limit is ${BLUESKY_MAX_GRAPHEMES}`);
-        if (findUrls(cp.text).length) add(post.file, "warning", "bluesky: text contains a URL although the link card already carries the link");
+        if (cp.link && findUrls(cp.text).length) add(post.file, "warning", "bluesky: text contains a URL although the link card already carries the link");
         try {
           buildFacets(cp.text);
         } catch (err) {
@@ -79,7 +90,7 @@ export async function validate({ cwd, config, online = true, fetch: fetchImpl = 
   const seen = new Map();
   for (const post of posts) {
     const cp = post.channels.bluesky;
-    if (!cp) continue;
+    if (!cp?.link) continue;
     const key = `${cp.text}\n${cp.link}`;
     if (seen.has(key)) add(post.file, "warning", `bluesky: same text and link as ${seen.get(key)}; publish would treat it as already posted`);
     else seen.set(key, post.file);
@@ -88,6 +99,7 @@ export async function validate({ cwd, config, online = true, fetch: fetchImpl = 
   if (online) {
     for (const post of posts) {
       for (const [channel, cp] of Object.entries(post.channels)) {
+        if (!cp.link) continue;
         try {
           const og = await fetchOg(cp.link, fetchImpl);
           if (!cp.title && !og.title) add(post.file, "error", `${channel}: ${cp.link} has no og:title and no title override`);

@@ -1,7 +1,7 @@
 import { validate } from "../validate.js";
 import { context, log, out } from "./context.js";
 
-export const usage = "validate [--offline]     check every post file (schema, lengths, rules, links, images)";
+export const usage = "validate [--offline]     check every post file (schema, lengths, rules, links, media)";
 
 export async function run(args) {
   const { cwd, config } = await context();
