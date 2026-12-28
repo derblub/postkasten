@@ -1,3 +1,4 @@
+import { analyzeX, reservation } from "./x/policy.js";
 import { inspectMedia } from "./media.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -35,6 +36,8 @@ export async function validate({ cwd, config, online = true, fetch: fetchImpl = 
   const rules = parseRules(await readOptional(join(cwd, config.rulesFile)));
   const state = parseState(await readOptional(join(cwd, config.stateFile)));
 
+  if (config.xError) add("postkasten.config.json", "error", config.xError);
+  const planned = [];
   for (const post of posts) {
     const expected = offsetAt(post.atMs, config.timezone);
     if (expected !== post.offset) {
@@ -59,6 +62,19 @@ export async function validate({ cwd, config, online = true, fetch: fetchImpl = 
       for (const key of ["link", "image"]) {
         if (cp[key] && !/^https?:\/\//.test(cp[key])) add(post.file, "error", `${channel}.${key} must be an absolute http(s) URL`);
         if (cp[key]?.includes("utm_")) add(post.file, "error", `${channel}.${key} carries utm_ parameters`);
+      }
+      if (channel === "x") {
+        const { linked, length } = analyzeX(cp);
+        if (length > 280) add(post.file, "error", "x: weighted length " + length + " exceeds 280");
+        if (linked) add(post.file, "warning", "x: URL posts cost about 13 times as much as plain posts");
+        if (cp.link && (!URL.canParse(cp.link) || /\s/.test(cp.link))) add(post.file, "error", "x: invalid link");
+        if (config.xError || !config.channels.includes("x")) continue;
+        if (!Object.hasOwn(config.xAccounts ?? {}, cp.account)) add(post.file, "error", "x: unknown account " + cp.account);
+        else {
+          const slot = reservation(cp, config, planned, post.atMs);
+          if (!slot) add(post.file, "warning", "x: scheduled daily or link limit exceeded for " + cp.account);
+          else planned.push({ ...slot, channel, status: "intent" });
+        }
       }
       if (channel === "linkedin") {
         const escaped = escapeLittle(cp.text);
@@ -99,7 +115,7 @@ export async function validate({ cwd, config, online = true, fetch: fetchImpl = 
   if (online) {
     for (const post of posts) {
       for (const [channel, cp] of Object.entries(post.channels)) {
-        if (!cp.link) continue;
+        if (!cp.link || channel === "x") continue;
         try {
           const og = await fetchOg(cp.link, fetchImpl);
           if (!cp.title && !og.title) add(post.file, "error", `${channel}: ${cp.link} has no og:title and no title override`);

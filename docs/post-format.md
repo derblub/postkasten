@@ -26,7 +26,8 @@ Text for Bluesky.
 | Key | Required | Meaning |
 | --- | --- | --- |
 | `at` | yes | Publish time with explicit offset (`+02:00`, `+01:00`, `Z`). The post goes out in the first scheduler slot at or after this time. |
-| `<channel>` | per channel | A block per channel you want to post to: `linkedin`, `bluesky`. A channel without a block and without a section is skipped. |
+| `<channel>` | per channel | A block per channel you want to post to: `linkedin`, `bluesky`, [`x`](x-setup.md). A channel without a block and without a section is skipped. |
+| `x.account` | X only | One configured alias per file. X adds the link to the text and charges more for URL posts. |
 | `<channel>.text` | text only | Set to `true` to publish the section without a link or media. |
 | `<channel>.link` | cards only | The URL of the link card. LinkedIn shows it as an article card, Bluesky as an external embed. |
 | `<channel>.title`, `.description`, `.image` | no | Override the page's `og:title`, `og:description`, `og:image`. The image must be PNG or JPEG under 1 MB. |
@@ -56,13 +57,13 @@ The workshop opens at nine.
 L’atelier ouvre à neuf heures.
 ```
 
-Only `lang` can accompany `text: true`. The section must be nonempty and contain no HTTP or HTTPS URL. Hashtags still work. Omitting `link` alone does not select text mode. Both `plan` and `publish --dry-run` label this format `text only`.
+For LinkedIn and Bluesky, only `lang` can accompany `text: true`. X requires `account` instead. The section must be nonempty and contain no HTTP or HTTPS URL. Hashtags still work. Omitting `link` alone does not select text mode. Both `plan` and `publish --dry-run` label this format `text only`.
 
 The [LinkedIn Posts API text-only example](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api?view=li-lms-2026-09#text-only-post-creation-sample-request) sends `commentary` without `content`. The [Bluesky post schema](https://github.com/bluesky-social/atproto/blob/main/packages/api/lexicons/app/bsky/feed/post.json) requires `text` and `createdAt` and allows omitting `embed`. A recent Bluesky card or photo with the same caption does not count as a duplicate of a text-only post.
 
 ## Sections
 
-`## linkedin` and `## bluesky` headings, each followed by the text for that channel. Text is posted as is (line breaks included), after trimming.
+`## linkedin`, `## bluesky` and `## x` headings, each followed by the text for that channel. Text is posted as is (line breaks included), after trimming.
 
 - **LinkedIn**: up to 3000 characters after escaping. For cards, put the link in the text as `https://...` as well as in `link`: the card is for the look, the text link because LinkedIn treats the two differently in reach. Characters that are markup in LinkedIn's "little" format (`\ | { } @ [ ] ( ) < > # * _ ~`) are escaped for you; `#Hashtags` stay hashtags.
 - **Bluesky**: up to 300 graphemes (what a person sees as one character; `Intl.Segmenter` counts). Hashtags and links in the text become facets with correct UTF-8 byte offsets. For cards, leave the URL out of the text as the card carries it. `validate` warns if both are present.

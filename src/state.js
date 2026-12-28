@@ -4,6 +4,7 @@
  * has been posted (LinkedIn does not let an app read its own posts back).
  *
  * Statuses:
+ *   processing  uploaded media awaiting processing on X
  *   intent     written and pushed right before a publish attempt
  *   published  the post exists on the platform (id/url when known)
  *   failed     an attempt failed; bound to `at`, three of them give up

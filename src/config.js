@@ -1,3 +1,4 @@
+import { checkAccounts } from "./x/policy.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -27,11 +28,15 @@ export async function loadConfig(cwd) {
     if (err.code !== "ENOENT") throw new Error(`postkasten.config.json: ${err.message}`);
   }
   const config = { ...DEFAULT_CONFIG, ...overrides, gitUser: { ...DEFAULT_CONFIG.gitUser, ...overrides.gitUser } };
-  if (!Array.isArray(config.channels) || config.channels.some((c) => !["linkedin", "bluesky"].includes(c))) {
-    throw new Error(`channels must be a list of "linkedin" and/or "bluesky", got ${JSON.stringify(config.channels)}`);
+  if (!Array.isArray(config.channels) || config.channels.some((c) => !["linkedin", "bluesky", "x"].includes(c))) {
+    throw new Error(`channels must be a list of "linkedin", "bluesky" or "x", got ${JSON.stringify(config.channels)}`);
   }
   if (!/^\d{6}$/.test(String(config.linkedinVersion))) {
     throw new Error(`linkedinVersion must be YYYYMM, got ${config.linkedinVersion}`);
+  }
+  if (config.channels.includes("x")) {
+    try { checkAccounts(config.xAccounts); }
+    catch (error) { config.xError = error.message; }
   }
   return config;
 }
@@ -50,6 +55,7 @@ export function credentials(env = process.env) {
       handle: v("BLUESKY_HANDLE"),
       appPassword: v("BLUESKY_APP_PASSWORD"),
     },
+    x: { clientId: v("X_CLIENT_ID"), clientSecret: v("X_CLIENT_SECRET"), stateKey: v("X_STATE_KEY") },
     ntfyTopic: v("NTFY_TOPIC"),
     ntfyServer: v("NTFY_SERVER") ?? "https://ntfy.sh",
   };

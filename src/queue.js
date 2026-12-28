@@ -1,17 +1,18 @@
+import { alias } from "./x/policy.js";
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { parseFrontmatter } from "./frontmatter.js";
 import { findUrls } from "./text/facets.js";
 import { parseAt } from "./schedule.js";
 
-export const CHANNELS = ["linkedin", "bluesky"];
+export const CHANNELS = ["linkedin", "bluesky", "x"];
 const CHANNEL_KEYS = new Set(["text", "link", "title", "description", "image", "lang", "images", "video"]);
 
 /**
  * A post file: front matter with `at` and one block per channel, then a
  * `## <channel>` section with the text for that channel.
  *
- * @typedef {{ link?: string, images?: object[], video?: object, title?: string, description?: string, image?: string, lang?: string, text: string }} ChannelPost
+ * @typedef {{ account?: string, link?: string, images?: object[], video?: object, title?: string, description?: string, image?: string, lang?: string, text: string }} ChannelPost
  * @typedef {{ file: string, at: string, atMs: number, offset: string, channels: Record<string, ChannelPost> }} Post
  */
 
@@ -34,8 +35,14 @@ export function parsePost(source, file) {
     if (meta === undefined) throw new Error(`section \`## ${channel}\` has no \`${channel}:\` block in the front matter`);
     if (typeof meta !== "object") throw new Error(`\`${channel}:\` must be a block with text: true, a link, images or video`);
     if (text === undefined) throw new Error(`\`${channel}:\` block has no \`## ${channel}\` section`);
+    if (channel === "x") {
+      if (!meta.account || !alias.test(meta.account)) throw new Error("x: specify a lowercase account alias");
+      if (["title", "image", "description", "lang"].some(key => key in meta)) throw new Error("x: card overrides and lang are unsupported");
+    }
+    const accountKey = key => channel === "x" && key === "account";
     if ("text" in meta) {
-      if (meta.text !== "true" || Object.keys(meta).some(key => key !== "text" && key !== "lang")) {
+      if (meta.text !== "true" || Object.keys(meta).some(key => key !== "text" && key !== "lang" && !accountKey(key))) {
+        if (channel === "x") throw new Error("x: text-only posts require account and text: true");
         throw new Error(channel + ": text-only posts require text: true and allow only an optional lang");
       }
       if (findUrls(text.toLowerCase()).length) throw new Error(channel + ": text-only posts cannot contain a URL");
@@ -50,7 +57,7 @@ export function parsePost(source, file) {
       if ("video" in meta && typeof meta.video !== "object") throw new Error(channel + ": video must be a block");
       const fields = ["file", "alt"];
       if (meta.video) {
-        fields.push("captions");
+        if (channel !== "x") fields.push("captions");
         if (channel === "linkedin") fields.push("thumbnail");
         if (meta.video.captions) new Intl.Locale(meta.lang ?? "en");
       }
@@ -58,11 +65,12 @@ export function parsePost(source, file) {
         for (const key of Object.keys(item)) {
           if (!fields.includes(key) || !item[key].trim()) throw new Error(channel + ": invalid media field " + key);
         }
+        if (channel === "x" && [...(item.alt ?? "")].length > 1000) throw new Error("x: alt exceeds 1000 characters");
         if (!item.file || !item.alt || item.alt.length > 4086) throw new Error(channel + ": media needs file and alt (1–4086 characters)");
       }
     } else if (!meta.link) throw new Error(`\`${channel}.link\` is missing`);
     for (const key of Object.keys(meta)) {
-      if (!CHANNEL_KEYS.has(key)) throw new Error(`unknown key \`${channel}.${key}\``);
+      if (!CHANNEL_KEYS.has(key) && !accountKey(key)) throw new Error(`unknown key \`${channel}.${key}\``);
     }
     if (!text.trim()) throw new Error(`section \`## ${channel}\` is empty`);
     channels[channel] = { ...meta, text: text.trim() };

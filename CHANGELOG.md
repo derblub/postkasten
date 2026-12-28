@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Optional X publishing with OAuth 2.0 PKCE, encrypted per-account token rotation, daily and URL caps, media uploads, alt text, identity checks and weighted length validation.
+
+### Changed
+
+- CLI dry runs use offline placeholders for Open Graph cards on mixed and single-channel posts. Use online validation for live card checks.
+
 ## [0.3.0] - 2026-12-28
 
 ### Added
