@@ -37,6 +37,7 @@ import { validate, readOptional } from "./validate.js";
  */
 export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: apiFetch, fetchResource, dryRun = false, log = () => {}, visibility = "PUBLIC", store = gitStore }) {
   const summary = { published: [], failed: [], skipped: [], blocked: [], givenUp: [], invalid: [], invalidDue: [], disabled: [], candidates: 0 };
+  const initial = config;
   const enabled = new Set(config.channels);
   const statePath = join(cwd, config.stateFile);
   const clock = () => dryRun ? nowMs : Date.now();
@@ -44,12 +45,17 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
 
   // A concurrent edit can disable the channel, change the destination, or
   // lower a limit. Never continue under a stale policy after a Git sync.
-  async function checkPolicy() {
-    if (!enabled.has("x") || dryRun) return;
+  async function checkPolicy(channel) {
+    if (dryRun) return;
     const fresh = await loadConfig(cwd);
-    if (!fresh.channels.includes("x") || fresh.timezone !== config.timezone ||
-        JSON.stringify(fresh.xAccounts) !== JSON.stringify(config.xAccounts)) {
-      throw new XWait("X policy changed during sync");
+    const keys = ["branch", "stateFile", "postsDir", "rulesFile", "timezone", "dueWindowHours"];
+    if (channel === "x") keys.push("xAccounts");
+    if (channel === "bluesky") keys.push("bskyService");
+    if (channel === "linkedin") keys.push("linkedinVersion");
+    if (!fresh.channels.includes(channel) ||
+        fresh.expectedAccounts?.[channel] !== config.expectedAccounts?.[channel] ||
+        keys.some(key => JSON.stringify(fresh[key]) !== JSON.stringify(config[key]))) {
+      throw new XWait(channel + " policy changed during sync");
     }
   }
 
@@ -92,6 +98,16 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
   if (pass.candidates.length || pass.blocked.length || pass.invalidDue.length) {
     try {
       await git.preflight();
+      if (!dryRun) {
+        const fresh = await loadConfig(cwd);
+        // The Git client and state path are already bound to this run.
+        if (fresh.branch !== config.branch || fresh.stateFile !== config.stateFile) {
+          throw new Error("branch or stateFile changed during sync, restart publish");
+        }
+        config = fresh;
+        // A sync may narrow this run, never opt it into another channel.
+        for (const channel of enabled) if (!fresh.channels.includes(channel)) enabled.delete(channel);
+      }
     } catch (err) {
       log(err.message);
       await notify({ title: "postkasten: git preflight failed", priority: "high", tags: ["rotating_light"], message: err.message });
@@ -160,13 +176,13 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
   // Another run (or an edit) pushed while we prepared: post only if the
   // (file, channel) is still pending and the post is unchanged on origin.
   const stillPending = (post, channel) => async () => {
+    await checkPolicy(channel);
     const { problems, posts } = await validate({ cwd, config, online: false });
     const fresh = posts.find((p) => p.file === post.file);
     const unchanged = fresh && fresh.at === post.at && JSON.stringify(fresh.channels[channel]) === JSON.stringify(post.channels[channel])
       && !problems.some((p) => p.file === post.file && p.level === "error");
     if (!unchanged && channel === "x") throw new XWait("post changed on origin");
     if (!unchanged) throw new Error(`${post.file} changed on origin during the run`);
-    if (channel === "x") await checkPolicy();
     const latest = parseState(await readOptional(statePath));
     const { status } = resolveStatus(latest, post.file, channel, post.at);
     if (channel === "x" && !reservation(fresh.channels.x, config, latest, clock())) {
@@ -193,12 +209,19 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
 
   for (const { post, channel, failures } of candidates) {
     try {
+      if (channel === "bluesky" && initial.bskyService !== config.bskyService) {
+        throw new XWait("Bluesky service changed during sync");
+      }
       if (channel === "x") {
         if (config.xError) {
           summary.invalidDue.push(post.file);
           continue;
         }
-        await checkPolicy();
+        const account = post.channels.x.account;
+        if (initial.xAccounts?.[account]?.userId !== config.xAccounts[account].userId) {
+          throw new XWait("X account changed during sync");
+        }
+        await checkPolicy(channel);
       }
       if (treeChanged) {
         await stillPending(post, channel)();
@@ -292,8 +315,10 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
         const login = async () => channel === "bluesky"
           ? await once("bluesky", () => loginBluesky(creds, config, apiFetch))
           : await once("linkedin", () => loginLinkedIn(creds, config, apiFetch));
-        if (!dryRun && config.expectedAccounts?.[channel] !== undefined) {
+        if (!dryRun && (initial.expectedAccounts?.[channel] || config.expectedAccounts?.[channel])) {
           session = await login();
+          // A sync cannot silently remove a caller's account restriction.
+          checkAccount(initial, channel, session);
           checkAccount(config, channel, session);
         }
         if (cp.link && dryRun && !fetchResource) {
@@ -338,6 +363,7 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
     }
 
     try {
+      await checkPolicy(channel);
       if (slot && slot.day !== localDay(clock(), config.timezone)) throw new XWait("day changed during upload");
       await record({ file: post.file, channel, status: "intent", at: post.at, ...slot }, stillPending(post, channel));
     } catch (err) {

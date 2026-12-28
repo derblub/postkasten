@@ -408,3 +408,47 @@ it.each(["did:plc:dryrun", "DryRun.invalid"])("accepts a verified author and Blu
   await writeFile(join(dir, "postkasten.config.json"), JSON.stringify({ expectedAccounts }));
   expect((await run(dir)).summary.published).toHaveLength(2);
 });
+
+it("uses the synced channels and expected accounts before preparation", async () => {
+  const dir = await tempRepo();
+  const git = { ...createNullGit(), preflight: () => writeFile(join(dir, "postkasten.config.json"),
+    JSON.stringify({ channels: ["bluesky"], expectedAccounts: { bluesky: "other.example" } })) };
+  const { summary, requests } = await run(dir, { git });
+  expect(summary.disabled).toEqual([{ file: FILE, channel: "linkedin" }]);
+  expect(summary.failed[0].error).toContain("expectedAccounts.bluesky");
+  expect(requests).toHaveLength(1);
+  expect(await readState(dir)).toEqual([]);
+});
+
+it("keeps the original account restriction and never logs in at a changed service", async () => {
+  const dir = await tempRepo();
+  const path = join(dir, "postkasten.config.json");
+  await writeFile(path, JSON.stringify({ expectedAccounts: { linkedin: "urn:li:person:other" } }));
+  const git = { ...createNullGit(), preflight: () => writeFile(path, '{"bskyService":"https://other.invalid"}') };
+  const { summary, requests } = await run(dir, { git });
+  expect(summary.failed[0].error).toContain("expectedAccounts.linkedin mismatch");
+  expect(summary.waiting[0].channel).toBe("bluesky");
+  expect(requests.map(r => r.url)).toEqual(["https://api.linkedin.com/v2/userinfo"]);
+  expect(await readState(dir)).toEqual([]);
+});
+
+it("applies a shorter due window after preflight", async () => {
+  const dir = await tempRepo();
+  const git = { ...createNullGit(), preflight: () => writeFile(join(dir, "postkasten.config.json"), '{"dueWindowHours":1}') };
+  const { summary, requests } = await run(dir, { git, nowMs: DUE + 3600000 });
+  expect(summary.skipped).toHaveLength(2);
+  expect(requests).toEqual([]);
+});
+
+it("rechecks both channels on a rejected intent push", async () => {
+  const dir = await tempRepo();
+  const git = { ...createNullGit(), commitAndPush: async (_, __, reapply) => {
+    await writeState(dir, []);
+    await writeFile(join(dir, "postkasten.config.json"), '{"channels":[]}');
+    await reapply();
+  } };
+  const { summary, requests } = await run(dir, { git });
+  expect(summary.waiting).toHaveLength(2);
+  expect(await readState(dir)).toEqual([]);
+  expect(requests.some(r => /\/posts$|createRecord/.test(r.url))).toBe(false);
+});

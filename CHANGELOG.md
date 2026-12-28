@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - Optional `expectedAccounts` checks for LinkedIn and Bluesky. `doctor` shows the signed-in accounts.
 
+### Fixed
+
+- Recheck channel settings and limits after Git synchronization and before pushing an intent.
+
 ## [0.4.0] - 2026-12-28
 
 ### Added

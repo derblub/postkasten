@@ -211,7 +211,7 @@ it("honors a disabled channel after syncing origin", async () => {
   await setup();
   const api = vi.fn();
   const git = { ...createNullGit(), preflight: () => writeFile(join(cwd, "postkasten.config.json"), '{"channels":[]}') };
-  expect((await run(api, { git })).waiting).toHaveLength(1);
+  expect((await run(api, { git })).disabled).toHaveLength(1);
   expect(api).not.toHaveBeenCalled();
 });
 
@@ -374,4 +374,13 @@ it("accepts a matching status without processing info and still checks the media
     .upload({ alt: "Demo" }, null, { resume: { id: "7" } });
   await expect(upload("7")).resolves.toBe("7");
   await expect(upload("8")).rejects.toThrow(/status unknown/);
+});
+
+it("waits if sync redirects an X alias to another destination", async () => {
+  await setup();
+  const api = vi.fn();
+  const git = { ...createNullGit(), preflight: () => writeFile(join(cwd, "postkasten.config.json"),
+    JSON.stringify({ channels: ["x"], xAccounts: { abc: accounts.other } })) };
+  expect((await run(api, { git })).waiting[0].reason).toContain("account changed");
+  expect(api).not.toHaveBeenCalled();
 });
