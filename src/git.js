@@ -15,8 +15,12 @@ export function createGit({ cwd, branch = "main", user, log = () => {} }) {
       const { stdout } = await run("git", args, { cwd, maxBuffer: 4 * 1024 * 1024 });
       return stdout.trim();
     } catch (err) {
-      const detail = (err.stderr || err.message || "").toString().split("\n").slice(-3).join(" ").trim();
-      throw new Error(`git ${args[0]} failed: ${redact(detail)}`);
+      const status = err.signal || `exit ${err.code}`;
+      const stderr = String(err.stderr ?? "").trim().split("\n").slice(-3).join(" ");
+      const detail = stderr ? redact(stderr) : "no stderr";
+      const error = new Error(`git ${args[0]} failed (${status}): ${detail}`);
+      error.signal = err.signal;
+      throw error;
     }
   }
 
@@ -27,7 +31,18 @@ export function createGit({ cwd, branch = "main", user, log = () => {} }) {
       if (user?.name) await git("config", "user.name", user.name);
       await git("fetch", "origin", branch);
       await git("checkout", "-B", branch, `origin/${branch}`);
-      await git("push", "--dry-run", ...PUSH_OPTIONS, "origin", `HEAD:${branch}`);
+      // With no ref updates, local receive-pack can exit at the first flush
+      // before send-pack writes the trailing flush after the push options.
+      // Only retry this side-effect-free check, always with the same options.
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await git("push", "--dry-run", ...PUSH_OPTIONS, "origin", `HEAD:${branch}`);
+          break;
+        } catch (err) {
+          if (err.signal !== "SIGPIPE" || attempt >= 4) throw err;
+          log(`${err.message}. Retrying git push --dry-run`);
+        }
+      }
       log("git preflight ok");
     },
     /**

@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - Use `text: true` per channel to publish plain text on LinkedIn or Bluesky without a card or media. A missing link still fails validation unless another format is selected.
 
+### Fixed
+
+- A local Git preflight can lose its final write to a closed pipe. Retry only the dry-run push on SIGPIPE and report the signal or exit code with redacted stderr.
+
 ## [0.2.0] - 2026-12-28
 
 ### Added
