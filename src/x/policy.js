@@ -33,7 +33,13 @@ export function analyzeX(cp) {
   const rest = text.replace(url, match => {
     linked = true;
     length += 23;
-    return match.match(/[.,;:!?'")\]]+$/u)?.[0] ?? "";
+    // Keep punctuation outside the shortened URL, including an unmatched
+    // closing parenthesis, while preserving balanced parentheses in paths.
+    const raw = match.replace(/\p{Extended_Pictographic}.*$/u, "");
+    const scheme = /^https?:\/\//i.test(raw) ? "" : "https://";
+    const target = scheme + raw.replace(/^https?:/i, s => s.toLowerCase());
+    const parsed = findUrls(target)[0];
+    return parsed ? match.slice(parsed.url.length - scheme.length) : "";
   });
   for (const [unit] of rest.matchAll(/\p{RGI_Emoji}|./gsv)) {
     length += unit.length === 1 && single.test(unit) ? 1 : 2;

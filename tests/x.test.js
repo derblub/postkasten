@@ -50,6 +50,8 @@ it("requires an explicit configured account and independent limits", async () =>
 
 it("counts normalized Unicode, emoji and fixed length links, even bare domains", async () => {
   expect(analyzeX({ text: "e\u0301🎉👩‍💻中" }).length).toBe(7);
+  expect(analyzeX({ text: "https://example.org/a(b)" }).length).toBe(23);
+  expect(analyzeX({ text: "(https://example.org/a)🎉" }).length).toBe(27);
   expect(analyzeX({ text: "abc example.org." })).toMatchObject({ length: 28, linked: true });
   const link = "https://example.org/" + "a".repeat(300);
   expect(analyzeX({ text: "See " + link + ".", link }).length).toBe(28);
