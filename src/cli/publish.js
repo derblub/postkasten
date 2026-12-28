@@ -20,7 +20,8 @@ export async function run(args) {
     git: dryRun ? createNullGit(log) : createGit({ cwd, branch: config.branch, user: config.gitUser, log }),
     notify: dryRun ? async (n) => log(`[dry run] ntfy: ${n.title}`) : notify,
     fetch: dryRun ? recorder.fetch : globalThis.fetch,
-    fetchResource: globalThis.fetch,
+    // Never contact link targets in a CLI preview, including mixed-channel files.
+    fetchResource: dryRun ? undefined : globalThis.fetch,
     dryRun,
     log,
   });

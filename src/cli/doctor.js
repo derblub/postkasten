@@ -1,3 +1,4 @@
+import { createX } from "../x/client.js";
 import { join } from "node:path";
 import { introspectToken } from "../linkedin/client.js";
 import { createBluesky } from "../bluesky/client.js";
@@ -21,8 +22,8 @@ export function expiryWarning(days) {
   return { days: left, priority: days <= 3 ? "urgent" : "high" };
 }
 
-export async function run() {
-  const { cwd, config, creds, notify } = await context();
+export async function run(_args, getContext = context, fetch = globalThis.fetch) {
+  const { cwd, config, creds, notify } = await getContext();
   const findings = [];
   const problems = [];
 
@@ -76,6 +77,17 @@ export async function run() {
     findings.push(`Bluesky login ok as ${handle}`);
   } catch (err) {
     problems.push(`Bluesky: ${err.message}`);
+  }
+
+  if (enabled.has("x")) {
+    for (const [name, account] of Object.entries(config.xAccounts)) {
+      try {
+        await createX({ fetch, keys: creds.x(name) }).verify(account.userId);
+        findings.push("X " + name + " identity verified, OAuth 1.0a has no scheduled expiry");
+      } catch (error) {
+        problems.push("X " + name + ": " + error.message + ". Check permissions and regenerate revoked user tokens.");
+      }
+    }
   }
 
   // Open intents

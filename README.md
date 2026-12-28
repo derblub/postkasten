@@ -10,7 +10,7 @@
 
 <h1>postkasten</h1>
 
-<p><strong>Schedule LinkedIn and Bluesky posts as Markdown files in git and publish them from a cron job.</strong></p>
+<p><strong>Schedule LinkedIn, Bluesky and X posts as Markdown files in git and publish them from a cron job.</strong></p>
 
 <p>
   <a href="https://github.com/derblub/postkasten/actions/workflows/ci.yml"><img src="https://github.com/derblub/postkasten/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -34,7 +34,7 @@
 
 Posts are Markdown files, the publish log is a JSONL file next to them, and a cron job (GitLab schedule, GitHub Actions, plain crontab) runs `postkasten publish` every few minutes. No database, no service to keep alive, no runtime npm dependencies.
 
-Channels: **LinkedIn** (personal profile, via the official Posts API) and **Bluesky** (AT Protocol). Neither platform schedules posts server-side, so the scheduler has to live somewhere; this puts it where your text already is.
+LinkedIn personal profiles and Bluesky are enabled by default. [X setup](docs/x-setup.md) covers optional paid posting, multiple accounts, permissions, per-account daily limits and recovery.
 
 ```
 posts/2026-09-29-zero-downtime-migrations.md
@@ -95,17 +95,17 @@ Start from [`examples/content-repo`](examples/content-repo): copy it into a priv
 
 | Command | What it does |
 | --- | --- |
-| `validate [--offline]` | Schema, offsets, lengths (3000 characters LinkedIn after escaping, 300 graphemes Bluesky), forbidden phrases, link reachability, image and video checks |
+| `validate [--offline]` | Schema, offsets, lengths (3000 characters LinkedIn after escaping, 300 graphemes Bluesky, 280 weighted characters on X), forbidden phrases, link reachability, image and video checks |
 | `plan [--all]` | Upcoming posts as a calendar with their state per channel |
-| `publish [--dry-run] [--now ISO]` | Posts everything that is due. `--dry-run` prints every request it would send, redacted, and touches nothing |
-| `doctor` | Credentials, LinkedIn token expiry (warns at 14, 7, 3 and 1 days, urgent from 3), API version age, open intents |
+| `publish [--dry-run] [--now ISO]` | Posts everything that is due. `--dry-run` previews redacted requests offline with placeholder link cards and leaves state unchanged |
+| `doctor` | Credentials, LinkedIn token expiry (warns at 14, 7, 3 and 1 days, urgent from 3), API version age, X account identity when enabled (paid read), open intents |
 | `linkedin auth` | Browser login, prints a 60-day token and the command to store it in CI |
 | `linkedin test-post` / `linkedin delete <urn>` | A connections-only post to check the rendering, and its removal |
 | `bluesky profile` | Sets display name and bio from `profile/bluesky.md`; avatar and banner stay |
 | `bluesky test-post` / `bluesky delete <rkey>` | Same for Bluesky |
 | `resolve <file> <channel> --published <id> \| --drop` | Closes an open intent by hand |
 
-`channels` in the config (default both) lets you run one channel before the other account is connected; see [docs/ci.md](docs/ci.md).
+`channels` in the config (default LinkedIn and Bluesky) lets you run one channel before the other account is connected; see [docs/ci.md](docs/ci.md).
 
 Credentials come from the environment: `LINKEDIN_ACCESS_TOKEN`, `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`, `BLUESKY_HANDLE`, `BLUESKY_APP_PASSWORD`, `NTFY_TOPIC` (optional, ntfy.sh notifications). An empty variable counts as unset. Settings live in `postkasten.config.json` (time zone, due window, LinkedIn API version, branch).
 
@@ -133,7 +133,7 @@ npm install
 npm test
 ```
 
-Tests cover the pure functions (front matter, graphemes, byte-offset facets with umlauts and emoji, LinkedIn escaping, due logic, state derivation) and both API clients against fixtures. `publish` runs end to end against a fetch double; its recorded requests are snapshotted, and `publish --dry-run` prints the same recording, so the dry run is the live path minus the network.
+Tests cover the pure functions (front matter, graphemes, byte-offset facets with umlauts and emoji, LinkedIn escaping, due logic, state derivation) and the API clients against fixtures. `publish` runs end to end against a fetch double; its recorded requests are snapshotted, and `publish --dry-run` prints the same recording, with placeholders for offline card previews.
 
 ## Docs
 

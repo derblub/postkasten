@@ -6,11 +6,15 @@
  */
 export function createRecordingFetch() {
   const requests = [];
+  let mediaId = 0;
   const fetchImpl = async (input, init = {}) => {
     const url = String(input);
     const headers = Object.fromEntries(Object.entries(init.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
     if (headers.authorization) headers.authorization = "Bearer ***";
     requests.push({ method: init.method ?? "GET", url, headers, body: describeBody(init.body) });
+    if (url === "https://api.x.com/2/media/upload/initialize") {
+      return Response.json({ data: { id: String(++mediaId) } });
+    }
     return fakeResponse(url, init);
   };
   return { fetch: fetchImpl, requests };
@@ -26,7 +30,13 @@ function redact(obj) {
 function describeBody(body) {
   if (body === undefined) return undefined;
   if (typeof body === "string") {
-    try { return redact(JSON.parse(body)); } catch { return body; }
+    try {
+      const data = redact(JSON.parse(body));
+      if (typeof data.media === "string" && Number.isInteger(data.segment_index)) {
+        data.media = { bytes: Buffer.byteLength(data.media, "base64") };
+      }
+      return data;
+    } catch { return body; }
   }
   if (body instanceof FormData) return { captions: { bytes: body.get("file").size } };
   if (body instanceof URLSearchParams) return redact(Object.fromEntries(body));
@@ -37,6 +47,12 @@ function describeBody(body) {
 function fakeResponse(url, init) {
   const json = (obj, status = 200, headers = {}) =>
     new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json", ...headers } });
+  if (url.startsWith("https://api.x.com/2/")) {
+    if (url.endsWith("/tweets")) return json({ data: { id: "1" } }, 201);
+    if (url.endsWith("/append")) return json({ data: {} });
+    if (url.endsWith("/finalize")) return json({ data: { id: url.split("/").at(-2) } });
+    if (url.endsWith("/metadata")) return json({ data: { id: JSON.parse(init.body).id } });
+  }
   if (url.includes("/v2/userinfo")) return json({ sub: "DRYRUN", name: "Dry Run" });
   if (url.includes("/rest/images?action=initializeUpload")) {
     return json({ value: { uploadUrl: "https://www.linkedin.com/dms-uploads/dryrun/upload", image: "urn:li:image:DRYRUN" } });

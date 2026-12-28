@@ -12,10 +12,10 @@ export function mediaLabel(cp) {
 function spec(channel, kind) {
   const li = channel === "linkedin";
   switch (kind) {
-    case "video": return { extensions: [".mp4"], min: li ? 75000 : 1, max: li ? 500000000 : 300000000 };
+    case "video": return { extensions: [".mp4"], min: li ? 75000 : 1, max: li ? 500000000 : channel === "x" ? 512000000 : 300000000 };
     case "captions": return { extensions: [li ? ".srt" : ".vtt"], max: 20000 };
     case "thumbnail": return { extensions: [".jpg", ".jpeg"], max: 10000000 };
-    default: return { extensions: [".jpg", ".jpeg", ".png"], max: li ? 10000000 : 2000000 };
+    default: return { extensions: [".jpg", ".jpeg", ".png"], max: li ? 10000000 : channel === "x" ? 5000000 : 2000000 };
   }
 }
 
@@ -74,7 +74,7 @@ function checkVisual(path, bytes, ext, channel) {
   if (video) {
     const duration = Number(format?.duration ?? track.duration);
     const li = channel === "linkedin";
-    if (!(duration > 0 && duration >= (li ? 3 : 0) && duration <= (li ? 1800 : 600))) throw new Error("invalid video duration");
+    if (!(duration > 0 && duration >= (li ? 3 : channel === "x" ? 0.5 : 0) && duration <= (li ? 1800 : channel === "x" ? 1200 : 600))) throw new Error("invalid video duration");
   }
   return { width, height };
 }

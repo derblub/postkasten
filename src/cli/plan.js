@@ -18,7 +18,8 @@ export async function run(args) {
       const s = resolveStatus(state, post.file, ch, post.at);
       const mark = { published: "✓", pending: post.atMs <= now ? "⏳" : "·", blocked: "⚠", given_up: "✗", skipped: "↷" }[s.status];
       const media = mediaLabel(post.channels[ch]);
-      return `${mark} ${ch}${config.channels.includes(ch) || s.status === "published" ? "" : " (off)"}` + (media ? " [" + media + "]" : "");
+      const account = ch === "x" ? "/" + post.channels.x.account : "";
+      return `${mark} ${ch}${account}${config.channels.includes(ch) || s.status === "published" ? "" : " (off)"}` + (media ? " [" + media + "]" : "");
     });
     const done = Object.keys(post.channels).every((ch) => resolveStatus(state, post.file, ch, post.at).status === "published");
     if (done && !args.values.all) continue;
