@@ -36,6 +36,7 @@ export async function validate({ cwd, config, online = true, fetch: fetchImpl = 
   const rules = parseRules(await readOptional(join(cwd, config.rulesFile)));
   const state = parseState(await readOptional(join(cwd, config.stateFile)));
 
+  if (config.xError) add("postkasten.config.json", "error", config.xError);
   const planned = [];
   for (const post of posts) {
     const expected = offsetAt(post.atMs, config.timezone);
@@ -67,6 +68,7 @@ export async function validate({ cwd, config, online = true, fetch: fetchImpl = 
         if (length > 280) add(post.file, "error", "x: weighted length " + length + " exceeds 280");
         if (linked) add(post.file, "warning", "x: URL posts cost about 13 times as much as plain posts");
         if (cp.link && (!URL.canParse(cp.link) || /\s/.test(cp.link))) add(post.file, "error", "x: invalid link");
+        if (config.xError || !config.channels.includes("x")) continue;
         if (!Object.hasOwn(config.xAccounts ?? {}, cp.account)) add(post.file, "error", "x: unknown account " + cp.account);
         else {
           const slot = reservation(cp, config, planned, post.atMs);

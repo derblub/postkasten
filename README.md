@@ -99,6 +99,7 @@ Start from [`examples/content-repo`](examples/content-repo): copy it into a priv
 | `plan [--all]` | Upcoming posts as a calendar with their state per channel |
 | `publish [--dry-run] [--now ISO]` | Posts everything that is due. `--dry-run` previews redacted requests offline with placeholder link cards and leaves state unchanged |
 | `doctor` | Credentials, LinkedIn token expiry (warns at 14, 7, 3 and 1 days, urgent from 3), API version age, X account identity when enabled (paid read), open intents |
+| `x-login <account>` | Connect an X account locally via OAuth 2.0 and push encrypted state to the private content repository |
 | `linkedin auth` | Browser login, prints a 60-day token and the command to store it in CI |
 | `linkedin test-post` / `linkedin delete <urn>` | A connections-only post to check the rendering, and its removal |
 | `bluesky profile` | Sets display name and bio from `profile/bluesky.md`; avatar and banner stay |

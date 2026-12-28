@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
-- Optional X publishing with per-account credentials, daily and URL caps, media uploads, alt text, identity checks and weighted length validation.
+- Optional X publishing with OAuth 2.0 PKCE, encrypted per-account token rotation, daily and URL caps, media uploads, alt text, identity checks and weighted length validation.
 
 ### Changed
 

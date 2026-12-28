@@ -1,4 +1,7 @@
-import { createX } from "./x/client.js";
+import { createHash } from "node:crypto";
+import { sessionX } from "./x/auth.js";
+import { gitStore } from "./x/store.js";
+import { createX, XWait } from "./x/client.js";
 import { analyzeX, reservation, localDay } from "./x/policy.js";
 import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -31,7 +34,7 @@ import { validate, readOptional } from "./validate.js";
  * @param {boolean} o.dryRun
  * @param {Function} o.log
  */
-export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: apiFetch, fetchResource, dryRun = false, log = () => {}, visibility = "PUBLIC" }) {
+export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: apiFetch, fetchResource, dryRun = false, log = () => {}, visibility = "PUBLIC", store = gitStore }) {
   const summary = { published: [], failed: [], skipped: [], blocked: [], givenUp: [], invalid: [], invalidDue: [], disabled: [], candidates: 0 };
   const enabled = new Set(config.channels);
   const statePath = join(cwd, config.stateFile);
@@ -45,7 +48,7 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
     const fresh = await loadConfig(cwd);
     if (!fresh.channels.includes("x") || fresh.timezone !== config.timezone ||
         JSON.stringify(fresh.xAccounts) !== JSON.stringify(config.xAccounts)) {
-      throw new Error("X policy changed during sync, restart with the current configuration");
+      throw new XWait("X policy changed during sync");
     }
   }
 
@@ -93,7 +96,6 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
       await notify({ title: "postkasten: git preflight failed", priority: "high", tags: ["rotating_light"], message: err.message });
       throw err;
     }
-    await checkPolicy();
     pass = await collect();
   }
   const { state, candidates } = pass;
@@ -161,13 +163,15 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
     const fresh = posts.find((p) => p.file === post.file);
     const unchanged = fresh && fresh.at === post.at && JSON.stringify(fresh.channels[channel]) === JSON.stringify(post.channels[channel])
       && !problems.some((p) => p.file === post.file && p.level === "error");
+    if (!unchanged && channel === "x") throw new XWait("post changed on origin");
     if (!unchanged) throw new Error(`${post.file} changed on origin during the run`);
     if (channel === "x") await checkPolicy();
     const latest = parseState(await readOptional(statePath));
     const { status } = resolveStatus(latest, post.file, channel, post.at);
     if (channel === "x" && !reservation(fresh.channels.x, config, latest, clock())) {
-      throw new Error("X limit reached on origin");
+      throw new XWait("daily or link limit");
     }
+    if (channel === "x" && status !== "pending") throw new XWait("post state changed on origin");
     if (status !== "pending") throw new Error(`${post.file} ${channel} is ${status} on origin`);
   };
 
@@ -179,12 +183,33 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
     return cache.get(key);
   };
 
+  const reported = new Set();
+  const wait = (post, channel, reason) => {
+    (summary.waiting ??= []).push({ file: post.file, channel, reason });
+    if (!reported.has(reason)) log("waiting: " + post.file + " " + channel + " " + reason);
+    reported.add(reason);
+  };
+
   for (const { post, channel, failures } of candidates) {
-    // A previous candidate may have moved the checkout to a newer origin.
-    // Never use a stale candidate after recovering from a rejected push.
-    if (treeChanged) {
-      await stillPending(post, channel)();
-      state.splice(0, state.length, ...parseState(await readOptional(statePath)));
+    try {
+      if (channel === "x") {
+        if (config.xError) {
+          summary.invalidDue.push(post.file);
+          continue;
+        }
+        await checkPolicy();
+      }
+      if (treeChanged) {
+        await stillPending(post, channel)();
+        state.splice(0, state.length, ...parseState(await readOptional(statePath)));
+      }
+    } catch (error) {
+      if (error instanceof XWait) wait(post, channel, error.message);
+      else {
+        summary.failed.push({ file: post.file, channel, error: error.message });
+        log("skipping stale candidate: " + error.message);
+      }
+      continue;
     }
     const cp = post.channels[channel];
     const account = channel === "x" ? "/" + cp.account : "";
@@ -206,6 +231,7 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
       try {
         await record({ file: post.file, channel, status: "failed", at: post.at, error: err.message }, recheck);
       } catch (stateErr) {
+        if (stateErr instanceof XWait) throw stateErr;
         await notify({ title: "postkasten: state lost", priority: "high", tags: ["rotating_light"], message: `${label} failed (${err.message}) and the failed line could not be pushed: ${stateErr.message}` });
         throw stateErr;
       }
@@ -220,8 +246,7 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
 
     const slot = channel === "x" ? reservation(cp, config, state, clock()) : undefined;
     if (slot === null) {
-      summary.blocked.push({ file: post.file, channel, reason: "daily limit" });
-      log("blocked: " + label + " X daily or link limit reached");
+      wait(post, channel, "daily or link limit");
       continue;
     }
 
@@ -232,16 +257,30 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
         const { text } = analyzeX(cp);
         card = { title: "X " + cp.account + " " + (cp.link ?? mediaLabel(cp)) };
         if (dryRun) log("[dry run] " + card.title);
-        session = await once("x/" + cp.account, async () => {
-          const keys = dryRun ? { key: "dry", secret: "dry", token: "dry", tokenSecret: "dry" } : creds.x(cp.account);
-          const client = createX({ fetch: apiFetch, keys });
-          if (!dryRun) await client.verify(slot.userId);
-          return { client };
-        });
+        try {
+          session = await once("x/" + cp.account, async () => dryRun
+            ? { client: createX({ fetch: apiFetch, token: "dry" }) }
+            : sessionX({ app: creds.x, fetch: apiFetch, userId: slot.userId, store: store(cwd, config, slot.userId) }));
+        } catch (error) {
+          // A connection problem belongs to the account, not the post.
+          summary.failed.push({ file: post.file, channel, error: error.message });
+          log(label + " " + error.message);
+          await notify({ title: "postkasten: X " + cp.account, priority: "high", message: error.message });
+          continue;
+        }
         body = { text };
         if (cp.assets) {
           const media_ids = [];
-          for (const asset of cp.assets) media_ids.push(await session.client.upload(asset, await mediaBytes(cwd, post.file, asset)));
+          for (const asset of cp.assets) {
+            const resume = state.findLast(e => e.status === "processing" && e.channel === "x" &&
+              e.userId === slot.userId && e.file === post.file && e.oid === asset.oid && e.at === post.at &&
+              (!e.expires || e.expires > clock()));
+            const checkpoint = (id, seconds) => record({
+              file: post.file, channel, at: post.at, userId: slot.userId, status: "processing", oid: asset.oid, id,
+              expires: Number.isSafeInteger(seconds) ? clock() + seconds * 1000 : null,
+            }, stillPending(post, channel));
+            media_ids.push(await session.client.upload(asset, await mediaBytes(cwd, post.file, asset), { resume, checkpoint }));
+          }
           body.media = { media_ids };
         }
       } else {
@@ -267,25 +306,42 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
         else body = await prepareLinkedIn(options);
       }
     } catch (err) {
+      if (err instanceof XWait) {
+        wait(post, channel, err.message);
+        continue;
+      }
       // A failed upload must never close another publisher's open intent.
-      await fail(err, stillPending(post, channel));
+      try { await fail(err, stillPending(post, channel)); }
+      catch (error) {
+        if (!(error instanceof XWait)) throw error;
+        wait(post, channel, error.message);
+      }
       continue;
     }
 
     try {
-      if (slot && slot.day !== localDay(clock(), config.timezone)) throw new Error("X day changed during upload");
+      if (slot && slot.day !== localDay(clock(), config.timezone)) throw new XWait("day changed during upload");
       await record({ file: post.file, channel, status: "intent", at: post.at, ...slot }, stillPending(post, channel));
     } catch (err) {
+      if (err instanceof XWait) {
+        wait(post, channel, err.message);
+        continue;
+      }
       log(`cannot write intent, stopping: ${err.message}`);
       await notify({ title: "postkasten: cannot push state", priority: "high", tags: ["rotating_light"], message: err.message });
       throw err;
     }
 
+    if (slot && slot.day !== localDay(clock(), config.timezone)) {
+      await record({ file: post.file, channel, at: post.at, status: "resolved", note: "day changed before dispatch" });
+      wait(post, channel, "day changed before dispatch");
+      continue;
+    }
     let result;
     try {
       if (channel === "x") {
-        if (slot.day !== localDay(clock(), config.timezone)) throw new Error("X day changed during intent");
-        const id = await session.client.createPost(body);
+        const key = createHash("sha256").update(JSON.stringify([slot.userId, post.file, post.at, body])).digest("hex");
+        const id = await session.client.createPost(body, key);
         result = { id, url: "https://x.com/i/status/" + id };
       } else if (dup) {
         result = { id: dup.uri, url: blueskyUrl(dup.uri, session.handle), duplicate: true };

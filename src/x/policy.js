@@ -1,7 +1,7 @@
 import { findUrls } from "../text/facets.js";
 import { formatLocal } from "../schedule.js";
 
-// Lowercase aliases map one-to-one to uppercase environment prefixes.
+// Aliases identify configured accounts in Markdown and x-login.
 export const alias = /^[a-z][a-z0-9_]{0,31}$/;
 
 export function checkAccounts(accounts) {

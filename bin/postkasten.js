@@ -8,6 +8,7 @@ const COMMANDS = {
   publish: () => import("../src/cli/publish.js"),
   doctor: () => import("../src/cli/doctor.js"),
   resolve: () => import("../src/cli/resolve.js"),
+  "x-login": () => import("../src/cli/x-login.js"),
   linkedin: () => import("../src/cli/linkedin.js"),
   bluesky: () => import("../src/cli/bluesky.js"),
 };
@@ -37,7 +38,7 @@ try {
 const name = args.positionals[0];
 if (!name || args.values.help || !COMMANDS[name]) {
   const mods = await Promise.all(Object.values(COMMANDS).map((load) => load()));
-  process.stdout.write(`postkasten: scheduled social posts from a git repo\n\nUsage:\n  ${mods.map((m) => m.usage).join("\n  ")}\n\nCredentials come from the environment: LINKEDIN_ACCESS_TOKEN, LINKEDIN_CLIENT_ID, LINKEDIN_CLIENT_SECRET,\nBLUESKY_HANDLE, BLUESKY_APP_PASSWORD, NTFY_TOPIC. Configuration: postkasten.config.json.\n`);
+  process.stdout.write(`postkasten: scheduled social posts from a git repo\n\nUsage:\n  ${mods.map((m) => m.usage).join("\n  ")}\n\nCredentials come from the environment: LINKEDIN_ACCESS_TOKEN, LINKEDIN_CLIENT_ID, LINKEDIN_CLIENT_SECRET,\nBLUESKY_HANDLE, BLUESKY_APP_PASSWORD, X_CLIENT_ID, X_CLIENT_SECRET, X_STATE_KEY, NTFY_TOPIC. Configuration: postkasten.config.json.\n`);
   process.exit(name && !COMMANDS[name] ? 1 : 0);
 }
 

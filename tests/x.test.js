@@ -7,7 +7,8 @@ import { fileURLToPath } from "node:url";
 import { afterEach, expect, it, vi } from "vitest";
 import { credentials, loadConfig, parsePost, publish, validate, createNullGit, createRecordingFetch } from "../src/index.js";
 import { analyzeX, checkAccounts, reservation } from "../src/x/policy.js";
-import { createX, authorization } from "../src/x/client.js";
+import { seal, stateKey } from "../src/x/store.js";
+import { createX, XWait } from "../src/x/client.js";
 import { run as doctor } from "../src/cli/doctor.js";
 import { git, readState, tempRepo, writeState } from "./helpers.js";
 
@@ -15,7 +16,10 @@ const at = "2026-09-29T08:30:00+02:00";
 const file = "posts/2026-09-29-example.md";
 const abc = { userId: "123", daily: 2, links: 1 };
 const accounts = { abc, other: { ...abc, userId: "456" } };
-const keys = { key: "key", secret: "secret", token: "token", tokenSecret: "private" };
+const app = { clientId: "client", clientSecret: "private", stateKey: Buffer.alloc(32, 1).toString("base64") };
+const store = (_, __, id) => ({
+  read: async () => seal(id, stateKey(app.stateKey), { access: id, refresh: "refresh", expires: Date.now() + 7200000 }),
+});
 const input = (account = "abc", meta = "text: true", text = "Hello") =>
   ["---", "at: " + at, "x:", "  account: " + account, "  " + meta, "---", "## x", text].join("\n");
 let cwd, config;
@@ -33,7 +37,7 @@ async function setup(source = input()) {
 
 const run = (fetch, options = {}) => publish({
   cwd, config, nowMs: Date.parse(at), git: createNullGit(), fetch,
-  creds: { x: name => ({ ...keys, key: name }) }, notify: async () => {}, ...options,
+  store, creds: { x: app }, notify: async () => {}, ...options,
 });
 
 it("requires an explicit configured account and independent limits", async () => {
@@ -43,7 +47,7 @@ it("requires an explicit configured account and independent limits", async () =>
   expect(() => checkAccounts({ abc, other: abc })).toThrow(/unique/);
   expect(() => checkAccounts({ abc: { ...abc, links: 3 } })).toThrow(/limits/);
   expect(() => checkAccounts({ abc: { ...abc, token: "forbidden" } })).toThrow();
-  expect(credentials({ X_ABC_API_KEY: "first", X_OTHER_API_KEY: "second" }).x("other").key).toBe("second");
+  expect(credentials({ X_CLIENT_ID: "first" }).x.clientId).toBe("first");
   await setup(input("missing"));
   expect((await validate({ cwd, config })).ok).toBe(false);
 });
@@ -71,27 +75,19 @@ it("reserves dispatched attempts against the local day even if unresolved", () =
   expect(reservation(cp, cfg, log, ms + 60000)).toBeTruthy();
 });
 
-it("signs query parameters independently of order and never sends secrets verbatim", () => {
-  const auth = query => authorization("GET", new URL("https://api.x.com/2/media/upload?" + query), keys, "nonce", 123);
-  expect(auth("b=1&a=2")).toContain('oauth_signature="BcPSQcmjkrEt8aPNTyKOR5BFWBQ%3D"');
-  expect(auth("b=1&a=2")).toBe(auth("a=2&b=1"));
-  expect(auth("b=1")).not.toBe(auth("b=2"));
-  expect(auth("b=1")).not.toMatch(/secret|private/);
-});
-
 it("uses a loopback API for chunked upload, polling and metadata", async () => {
   const seen = [];
   const server = createServer(async (req, res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
-    seen.push([req.url, raw && JSON.parse(raw), req.headers.authorization?.startsWith("OAuth ")]);
+    seen.push([req.url, raw && JSON.parse(raw), req.headers.authorization?.startsWith("Bearer ")]);
     const state = req.url.endsWith("finalize") ? "pending" : "succeeded";
     res.end(JSON.stringify({ data: { id: "42", processing_info: { state, check_after_secs: 1 } } }));
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   try {
-    const client = createX({ keys, fetch: (url, init) => fetch(url.replace("https://api.x.com", "http://127.0.0.1:" + server.address().port), init) });
+    const client = createX({ token: "mock", fetch: (url, init) => fetch(url.replace("https://api.x.com", "http://127.0.0.1:" + server.address().port), init) });
     expect(await client.upload({ contentType: "video/mp4", alt: "A test" }, Buffer.alloc(4000001))).toBe("42");
     expect(seen.map(s => s[0])).toEqual(["/2/media/upload/initialize", "/2/media/upload/42/append",
       "/2/media/upload/42/append", "/2/media/upload/42/finalize", "/2/media/upload?media_id=42", "/2/media/metadata"]);
@@ -111,11 +107,12 @@ it("checks each identity once, persists intent first and blocks over-budget post
   }
   let checks = 0;
   const api = async (url, init) => {
-    const other = init.headers.authorization.includes('oauth_consumer_key="other"');
+    const other = init.headers.authorization === "Bearer 456";
     if (url.endsWith("/me")) {
       checks++;
       return Response.json({ data: { id: other ? "456" : "123" } });
     }
+    expect(init.headers["Idempotency-Key"]).toMatch(/^[a-f0-9]{64}$/);
     const last = (await readState(cwd)).at(-1);
     expect(last).toMatchObject({ status: "intent", account: other ? "other" : "abc" });
     return Response.json({ data: { id: "99" } });
@@ -123,7 +120,7 @@ it("checks each identity once, persists intent first and blocks over-budget post
   const result = await run(api);
   expect(result.published).toHaveLength(3);
   expect(checks).toBe(2);
-  expect(result.blocked).toHaveLength(1);
+  expect(result.waiting).toHaveLength(1);
   expect((await run(api)).published).toHaveLength(0);
   expect(checks).toBe(2);
 });
@@ -154,7 +151,7 @@ it("rechecks the remaining link allowance on a concurrent git push", async () =>
     await writeState(cwd, [{ ...intent, file: "other.md" }]);
     await reapply();
   } };
-  await expect(run(api, { git })).rejects.toThrow(/limit reached/);
+  expect((await run(api, { git })).waiting).toHaveLength(1);
   expect(api).toHaveBeenCalledOnce();
 });
 
@@ -174,7 +171,7 @@ it.each(["image", "video"])("previews a committed %s with alt text, without cred
   expect(recorder.requests[0].body.media_category).toBe(video ? "tweet_video" : "tweet_image");
   expect(recorder.requests.at(-2).body.metadata.alt_text.text).toBe("Demo");
   expect(recorder.requests.at(-1).body.media.media_ids).toEqual(["1"]);
-  expect(JSON.stringify(recorder.requests)).not.toContain("oauth_signature");
+  expect(JSON.stringify(recorder.requests)).not.toContain("Bearer dry");
   expect(await readState(cwd)).toEqual([]);
 });
 
@@ -193,13 +190,13 @@ it("doctor verifies each enabled identity and explains expiry without publishing
   const api = vi.fn(async (url, init) => {
     expect(url).toBe("https://api.x.com/2/users/me");
     expect(init.method).toBe("GET");
-    return Response.json({ data: { id: init.headers.authorization.includes('oauth_consumer_key="abc"') ? "123" : "456" } });
+    return Response.json({ data: { id: init.headers.authorization === "Bearer 123" ? "123" : "456" } });
   });
   const output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
   try {
-    await doctor({}, async () => ({ cwd, config, creds: { x: name => ({ ...keys, key: name }) } }), api);
+    await doctor({}, async () => ({ cwd, config, creds: { x: app } }), api, store);
     expect(api).toHaveBeenCalledTimes(2);
-    expect(output.mock.calls.flat().join(" ")).toContain("no scheduled expiry");
+    expect(output.mock.calls.flat().join(" ")).toContain("access expires at");
   } finally {
     output.mockRestore();
   }
@@ -209,12 +206,122 @@ it("honors a disabled channel after syncing origin", async () => {
   await setup();
   const api = vi.fn();
   const git = { ...createNullGit(), preflight: () => writeFile(join(cwd, "postkasten.config.json"), '{"channels":[]}') };
-  await expect(run(api, { git })).rejects.toThrow(/policy changed/);
+  expect((await run(api, { git })).waiting).toHaveLength(1);
   expect(api).not.toHaveBeenCalled();
 });
 
 it("stops a failed processing job before metadata or post creation", async () => {
   const api = vi.fn(async () => Response.json({ data: { id: "1", processing_info: { state: "failed" } } }));
-  await expect(createX({ keys, fetch: api }).upload({ contentType: "video/mp4", alt: "Demo" }, Buffer.alloc(20))).rejects.toThrow(/processing failed/);
+  await expect(createX({ token: "mock", fetch: api }).upload({ contentType: "video/mp4", alt: "Demo" }, Buffer.alloc(20))).rejects.toThrow(/processing failed/);
   expect(api).toHaveBeenCalledTimes(3);
+});
+
+it("waits at a zero limit after a push conflict and still publishes LinkedIn", async () => {
+  await setup();
+  const li = "---\nat: " + at + "\nlinkedin:\n  text: true\n---\n## linkedin\nHello";
+  await writeFile(join(cwd, "posts/z.md"), li);
+  // Sort the two LinkedIn files on either side of the X file.
+  await writeFile(join(cwd, "posts/0.md"), li);
+  await writeFile(join(cwd, "postkasten.config.json"), JSON.stringify({
+    channels: ["linkedin", "x"], xAccounts: { abc: { ...abc, daily: 0, links: 0 } },
+  }));
+  config = await loadConfig(cwd);
+  let conflicts = 0;
+  const git = { ...createNullGit(), commitAndPush: async (_, __, reapply) => {
+    if (conflicts++ === 0) {
+      await writeState(cwd, []);
+      await reapply();
+    }
+  } };
+  const api = createRecordingFetch();
+  const result = await run(api.fetch, { git, creds: credentials({ LINKEDIN_ACCESS_TOKEN: "mock" }) });
+  expect(result.waiting).toHaveLength(1);
+  expect(result.blocked).toEqual([]);
+  expect(result.published.map(p => p.file)).toEqual(["posts/0.md", "posts/z.md"]);
+  const bin = fileURLToPath(new URL("../bin/postkasten.js", import.meta.url));
+  const preview = execFileSync(process.execPath, [bin, "publish", "--dry-run", "--now", at], { cwd, env: {}, stdio: "pipe" });
+  expect(JSON.parse(preview).summary.waiting).toHaveLength(1);
+});
+
+it.each(["before", "after"])("handles midnight %s the intent without sending or blocking the next channel", async phase => {
+  await setup();
+  await writeFile(join(cwd, "posts/z.md"), "---\nat: " + at + "\nlinkedin:\n  text: true\n---\n## linkedin\nHi");
+  await writeFile(join(cwd, "postkasten.config.json"), JSON.stringify({ channels: ["linkedin", "x"], xAccounts: accounts }));
+  config = await loadConfig(cwd);
+  const api = createRecordingFetch();
+  const now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-09-29T21:59Z"));
+  const midnight = () => now.mockReturnValue(Date.parse("2026-09-29T22:00Z"));
+  const git = { ...createNullGit(), commitAndPush: async (_, message) => {
+    if (phase === "after" && message.startsWith("intent: x")) midnight();
+  } };
+  try {
+    const result = await run(async (url, init) => {
+      if (url.endsWith("/me")) {
+        if (phase === "before") midnight();
+        return Response.json({ data: { id: "123" } });
+      }
+      return api.fetch(url, init);
+    }, { git, creds: { x: app, linkedin: { token: "mock" } } });
+    expect(result.waiting).toHaveLength(1);
+    expect(result.published.map(p => p.channel)).toEqual(["linkedin"]);
+    expect((await readState(cwd)).filter(e => e.channel === "x").map(e => e.status))
+      .toEqual(phase === "after" ? ["intent", "resolved"] : []);
+  } finally { now.mockRestore(); }
+});
+
+it("keeps other channels on a mixed post with invalid X configuration", async () => {
+  await setup(input().replace("---\n## x", "linkedin:\n  text: true\n---\n## x") + "\n## linkedin\nHello");
+  await writeFile(join(cwd, "postkasten.config.json"), '{"channels":["x","linkedin"],"xAccounts":false}');
+  config = await loadConfig(cwd);
+  const result = await run(createRecordingFetch().fetch, { creds: credentials({ LINKEDIN_ACCESS_TOKEN: "test" }) });
+  expect(result.published.map(p => p.channel)).toEqual(["linkedin"]);
+  expect(result.invalidDue).toEqual([file]);
+});
+
+it("returns only recognized error names", async () => {
+  const request = result => createX({ token: "mock", fetch: async () => Response.json(result, { status: 400 }) }).verify("1");
+  await expect(request({ title: "Bad Request", detail: "private" })).rejects.toThrow(/^X HTTP 400: Bad Request$/);
+  await expect(request({ title: "private data", type: "https://api.x.com/2/problems/client-forbidden" })).rejects.toThrow(/^X HTTP 400: client-forbidden$/);
+  await expect(request({ title: "private data" })).rejects.toThrow(/^X HTTP 400$/);
+});
+
+it("resumes processing after the time budget without repeating the upload", async () => {
+  let resume;
+  const api = vi.fn(async url => Response.json({ data: { id: "7", processing_info: {
+    state: url.endsWith("/finalize") ? "pending" : "succeeded", check_after_secs: 5,
+  } } }));
+  const client = createX({ fetch: api, token: "mock", processingMs: 10 });
+  const asset = { contentType: "video/mp4", alt: "Demo" };
+  await expect(client.upload(asset, Buffer.alloc(10), { checkpoint: id => { resume = { id }; } })).rejects.toBeInstanceOf(XWait);
+  expect(await client.upload(asset, null, { resume })).toBe("7");
+  expect(api.mock.calls.filter(([url]) => url.endsWith("initialize"))).toHaveLength(1);
+});
+
+it("keeps LinkedIn and Bluesky running if rotated credentials cannot be saved", async () => {
+  await setup();
+  await writeFile(join(cwd, "posts/z.md"), [
+    "---", "at: " + at, "linkedin:", "  text: true", "bluesky:", "  text: true",
+    "---", "## linkedin", "Hello", "## bluesky", "Hello",
+  ].join("\n"));
+  await writeFile(join(cwd, "postkasten.config.json"), JSON.stringify({ channels: ["x", "linkedin", "bluesky"], xAccounts: accounts }));
+  config = await loadConfig(cwd);
+  let current = seal("123", stateKey(app.stateKey), { access: "old", refresh: "first", expires: 0 });
+  const state = {
+    read: async () => current,
+    replace: async (_, next) => {
+      if (!JSON.parse(next).reconnect) throw new Error("Reconnect");
+      current = next;
+    },
+  };
+  const recorder = createRecordingFetch();
+  const api = async (url, init) => {
+    if (url.endsWith("/token")) return Response.json({ access_token: "next", refresh_token: "replacement", expires_in: 7200, token_type: "bearer" });
+    return recorder.fetch(url, init);
+  };
+  const creds = { ...credentials({ LINKEDIN_ACCESS_TOKEN: "mock", BLUESKY_HANDLE: "mock.invalid", BLUESKY_APP_PASSWORD: "mock" }), x: app };
+  const result = await run(api, { store: () => state, creds });
+  expect(result.failed[0].error).toMatch(/Reconnect/);
+  expect(result.published.map(p => p.channel)).toEqual(["linkedin", "bluesky"]);
+  expect(recorder.requests.some(r => r.url.includes("api.x.com"))).toBe(false);
+  expect((await readState(cwd)).some(e => e.channel === "x")).toBe(false);
 });

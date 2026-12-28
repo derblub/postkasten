@@ -1,4 +1,5 @@
-import { createX } from "../x/client.js";
+import { sessionX } from "../x/auth.js";
+import { gitStore } from "../x/store.js";
 import { join } from "node:path";
 import { introspectToken } from "../linkedin/client.js";
 import { createBluesky } from "../bluesky/client.js";
@@ -7,7 +8,7 @@ import { readOptional } from "../validate.js";
 import { linkedinVersion } from "../config.js";
 import { context, log, out } from "./context.js";
 
-export const usage = "doctor                   check credentials, LinkedIn token expiry, API version age, open intents";
+export const usage = "doctor                   check credentials, LinkedIn and X token expiry, API version age, open intents";
 
 const WARN_DAYS = [14, 7, 3, 1];
 
@@ -22,7 +23,7 @@ export function expiryWarning(days) {
   return { days: left, priority: days <= 3 ? "urgent" : "high" };
 }
 
-export async function run(_args, getContext = context, fetch = globalThis.fetch) {
+export async function run(_args, getContext = context, fetch = globalThis.fetch, store = gitStore) {
   const { cwd, config, creds, notify } = await getContext();
   const findings = [];
   const problems = [];
@@ -79,13 +80,18 @@ export async function run(_args, getContext = context, fetch = globalThis.fetch)
     problems.push(`Bluesky: ${err.message}`);
   }
 
-  if (enabled.has("x")) {
+  if (enabled.has("x") && config.xError) problems.push(config.xError);
+  else if (enabled.has("x")) {
     for (const [name, account] of Object.entries(config.xAccounts)) {
       try {
-        await createX({ fetch, keys: creds.x(name) }).verify(account.userId);
-        findings.push("X " + name + " identity verified, OAuth 1.0a has no scheduled expiry");
+        const { userId } = account;
+        const session = await sessionX({ app: creds.x, userId, store: store(cwd, config, userId), fetch, doctor: true });
+        const when = new Date(session.expires).toISOString();
+        findings.push("X " + name + (session.expired
+          ? " access expired at " + when + ". Refresh pending on next publish, identity unchecked"
+          : " identity verified, access expires at " + when));
       } catch (error) {
-        problems.push("X " + name + ": " + error.message + ". Check permissions and regenerate revoked user tokens.");
+        problems.push("X " + name + ": " + error.message);
       }
     }
   }

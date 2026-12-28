@@ -1,68 +1,89 @@
-import { createHmac, randomBytes } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 
-const encode = value => encodeURIComponent(value).replace(/[!'()*]/g, c => "%" + c.charCodeAt(0).toString(16).toUpperCase());
-
-// OAuth 1.0a signs URL query parameters and OAuth fields, excluding JSON.
-export function authorization(method, url, keys, nonce = randomBytes(18).toString("hex"), time = Math.floor(Date.now() / 1000)) {
-  const oauth = {
-    oauth_consumer_key: keys.key, oauth_token: keys.token, oauth_nonce: nonce,
-    oauth_timestamp: String(time), oauth_signature_method: "HMAC-SHA1", oauth_version: "1.0",
-  };
-  const params = [...Object.entries(oauth), ...url.searchParams]
-    .map(([k, v]) => encode(k) + "=" + encode(v)).sort().join("&");
-  const base = [method, url.origin + url.pathname, params].map(encode).join("&");
-  oauth.oauth_signature = createHmac("sha1", encode(keys.secret) + "&" + encode(keys.tokenSecret)).update(base).digest("base64");
-  return "OAuth " + Object.entries(oauth).map(([k, v]) => k + '="' + encode(v) + '"').join(", ");
-}
+export class XWait extends Error {}
 
 function id(data) {
   if (typeof data?.id !== "string" || !/^\d{1,19}$/.test(data.id)) throw new Error("X returned no valid ID");
   return data.id;
 }
 
-export function createX({ fetch, keys }) {
-  if (!keys?.key || !keys.secret || !keys.token || !keys.tokenSecret) throw new Error("X OAuth credentials missing");
-  async function request(path, body, method = body === undefined ? "GET" : "POST") {
-    const url = new URL("https://api.x.com/2/" + path);
+// Only known problem names are safe for the shared log and notifications.
+function problem(result) {
+  const title = result?.title ?? result?.errors?.[0]?.title;
+  const type = result?.type ?? result?.errors?.[0]?.type;
+  const known = /^(unauthorized|forbidden|invalid request|bad request|too many requests|usage cap exceeded|credits depleted|not found|service unavailable|internal server error|conflict|invalid media|client forbidden)$/i;
+  if (typeof title === "string" && known.test(title)) return ": " + title.slice(0, 48);
+  const slug = typeof type === "string" && /^https:\/\/api\.(?:x|twitter)\.com\/2\/problems\/([a-z-]{1,48})$/.exec(type)?.[1];
+  return slug && known.test(slug.replaceAll("-", " ")) ? ": " + slug : "";
+}
+
+export function createX({ fetch, token, processingMs = 300000 }) {
+  if (!token) throw new Error("X access token missing");
+  async function request(path, body, { method = body === undefined ? "GET" : "POST", signal, key } = {}) {
+    const timeout = AbortSignal.timeout(60000);
     let response;
     try {
-      response = await fetch(url.href, {
-        method, redirect: "error", signal: AbortSignal.timeout(60000),
-        headers: { authorization: authorization(method, url, keys), "content-type": "application/json" },
+      response = await fetch("https://api.x.com/2/" + path, {
+        method, redirect: "error", signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+        headers: { authorization: "Bearer " + token, "content-type": "application/json", ...(key && { "Idempotency-Key": key }) },
         body: JSON.stringify(body),
       });
     } catch {
       throw new Error("X request failed or timed out");
     }
-    if (!response.ok) throw Object.assign(new Error("X HTTP " + response.status), { status: response.status });
     if (response.status === 204) return;
     const result = await response.json().catch(() => null);
-    if (!result || result.errors?.length) throw new Error("Invalid or partial X response");
+    if (!response.ok) {
+      const reconnect = response.status === 401 ? ". Reconnect with postkasten x-login" : "";
+      throw Object.assign(new Error("X HTTP " + response.status + problem(result) + reconnect), { status: response.status });
+    }
+    if (!result || result.errors?.length) throw new Error("Invalid or partial X response" + problem(result));
     return result.data;
   }
 
-  async function upload(asset, bytes) {
-    const media = id(await request("media/upload/initialize", {
-      media_type: asset.contentType, total_bytes: bytes.length,
-      media_category: asset.contentType === "video/mp4" ? "tweet_video" : "tweet_image",
-    }));
-    const chunk = 4_000_000;
-    for (let i = 0; i < bytes.length; i += chunk) {
-      await request("media/upload/" + media + "/append", {
-        segment_index: i / chunk, media: bytes.subarray(i, i + chunk).toString("base64"),
-      });
+  async function ready(media, info, resume) {
+    const signal = AbortSignal.timeout(processingMs);
+    try {
+      while (resume || (info && info.state !== "succeeded")) {
+        if (!resume) {
+          if (!["pending", "in_progress"].includes(info.state)) throw new Error("X media processing failed");
+          const delay = info.check_after_secs ?? 2;
+          if (!Number.isSafeInteger(delay) || delay < 0 || delay > processingMs / 1000) throw new XWait("media processing");
+          await sleep(Math.max(1, delay) * 1000, undefined, { signal });
+        }
+        resume = false;
+        const data = await request("media/upload?media_id=" + media, undefined, { signal });
+        if (id(data) !== media || !data.processing_info) throw new Error("X media status unknown");
+        info = data.processing_info;
+      }
+    } catch (error) {
+      if (signal.aborted) throw new XWait("media processing");
+      throw error;
     }
-    let data = await request("media/upload/" + media + "/finalize", undefined, "POST");
-    if (id(data) !== media) throw new Error("X finalized the wrong media");
-    for (let n = 0; data.processing_info && data.processing_info.state !== "succeeded"; n++) {
-      const info = data.processing_info;
-      if (!["pending", "in_progress"].includes(info.state) || n >= 12) throw new Error("X media processing failed or timed out");
-      const delay = info.check_after_secs ?? 2;
-      if (!Number.isInteger(delay) || delay < 0 || delay > 60) throw new Error("X media delay out of bounds");
-      await sleep(Math.max(1, delay) * 1000);
-      data = await request("media/upload?media_id=" + media);
-      if (id(data) !== media || !data.processing_info) throw new Error("X media status unknown");
+  }
+
+  async function upload(asset, bytes, { resume, checkpoint } = {}) {
+    let media;
+    if (resume) {
+      media = id(resume);
+      await ready(media, null, true);
+    } else {
+      media = id(await request("media/upload/initialize", {
+        media_type: asset.contentType, total_bytes: bytes.length,
+        media_category: asset.contentType === "video/mp4" ? "tweet_video" : "tweet_image",
+      }));
+      const chunk = 4_000_000;
+      for (let i = 0; i < bytes.length; i += chunk) {
+        await request("media/upload/" + media + "/append", {
+          segment_index: i / chunk, media: bytes.subarray(i, i + chunk).toString("base64"),
+        });
+      }
+      const data = await request("media/upload/" + media + "/finalize", undefined, { method: "POST" });
+      if (id(data) !== media) throw new Error("X finalized the wrong media");
+      if (["pending", "in_progress"].includes(data.processing_info?.state)) {
+        await checkpoint?.(media, data.expires_after_secs);
+      }
+      await ready(media, data.processing_info, false);
     }
     const result = await request("media/metadata", { id: media, metadata: { alt_text: { text: asset.alt } } });
     if (id(result) !== media) throw new Error("X did not confirm alt text");
@@ -74,8 +95,8 @@ export function createX({ fetch, keys }) {
       if (id(await request("users/me")) !== userId) throw new Error("X account mismatch");
     },
     upload,
-    async createPost(body) {
-      return id(await request("tweets", body));
+    async createPost(body, key) {
+      return id(await request("tweets", body, { key }));
     },
   };
 }

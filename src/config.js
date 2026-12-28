@@ -34,7 +34,10 @@ export async function loadConfig(cwd) {
   if (!/^\d{6}$/.test(String(config.linkedinVersion))) {
     throw new Error(`linkedinVersion must be YYYYMM, got ${config.linkedinVersion}`);
   }
-  if (config.channels.includes("x") || config.xAccounts !== undefined) checkAccounts(config.xAccounts);
+  if (config.channels.includes("x")) {
+    try { checkAccounts(config.xAccounts); }
+    catch (error) { config.xError = error.message; }
+  }
   return config;
 }
 
@@ -52,13 +55,7 @@ export function credentials(env = process.env) {
       handle: v("BLUESKY_HANDLE"),
       appPassword: v("BLUESKY_APP_PASSWORD"),
     },
-    x(account) {
-      const prefix = "X_" + account.toUpperCase() + "_";
-      return {
-        key: v(prefix + "API_KEY"), secret: v(prefix + "API_SECRET"),
-        token: v(prefix + "ACCESS_TOKEN"), tokenSecret: v(prefix + "ACCESS_TOKEN_SECRET"),
-      };
-    },
+    x: { clientId: v("X_CLIENT_ID"), clientSecret: v("X_CLIENT_SECRET"), stateKey: v("X_STATE_KEY") },
     ntfyTopic: v("NTFY_TOPIC"),
     ntfyServer: v("NTFY_SERVER") ?? "https://ntfy.sh",
   };
