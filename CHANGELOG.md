@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-28
+
 ### Added
 
 - Optional X publishing with OAuth 2.0 PKCE, encrypted per-account token rotation, daily and URL caps, media uploads, alt text, identity checks and weighted length validation.
@@ -91,7 +93,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Notifications through ntfy.
 - Examples for a content repository with GitLab CI and for GitHub Actions.
 
-[Unreleased]: https://github.com/derblub/postkasten/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/derblub/postkasten/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/derblub/postkasten/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/derblub/postkasten/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/derblub/postkasten/compare/v0.1.3...v0.2.0
 [0.1.3]: https://github.com/derblub/postkasten/compare/v0.1.2...v0.1.3
