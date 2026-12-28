@@ -4,6 +4,7 @@ postkasten posts to a **personal profile** with the official Posts API. Company 
 
 ## What the API can and cannot do
 
+- Publish [images, galleries and video](post-format.md#native-media) as a member with `w_member_social`.
 - Post text with an article card (link, title, description, thumbnail): yes.
 - Read your own posts back: no (`r_member_social` is restricted). This is why postkasten keeps its own log, see the README.
 - Edit your profile (headline, about): no, for anyone. Do that by hand.

@@ -23,8 +23,8 @@ describe("createLinkedIn", () => {
   });
   it("uploads an image in two steps and returns the URN", async () => {
     const f = fakeFetch([
-      ["initializeUpload", () => Response.json({ value: { uploadUrl: "https://up.example/1", image: "urn:li:image:1" } })],
-      ["up.example", () => new Response("", { status: 201 })],
+      ["initializeUpload", () => Response.json({ value: { uploadUrl: "https://www.linkedin.com/dms-uploads/1", image: "urn:li:image:1" } })],
+      ["www.linkedin.com/dms-uploads", () => new Response("", { status: 201 })],
     ]);
     const li = createLinkedIn({ fetch: f, token: "t", version: "202609" });
     expect(await li.uploadImage("urn:li:person:abc", new Uint8Array(3), "image/png")).toBe("urn:li:image:1");

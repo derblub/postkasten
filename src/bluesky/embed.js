@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { buildFacets } from "../text/facets.js";
 import { countGraphemes, truncateGraphemes } from "../text/graphemes.js";
 
@@ -6,10 +7,10 @@ export const CARD_TITLE_MAX = 200;
 export const CARD_DESCRIPTION_MAX = 300;
 
 /**
- * An `app.bsky.feed.post` record with facets and an external link card.
+ * An `app.bsky.feed.post` record with facets and a native embed or external link card.
  * `thumb` is the blob returned by uploadBlob (optional).
  */
-export function buildRecord({ text, createdAt, lang = "en", link, title, description, thumb }) {
+export function buildRecord({ text, createdAt, lang = "en", link, title, description, thumb, embed }) {
   const graphemes = countGraphemes(text);
   if (graphemes > BLUESKY_MAX_GRAPHEMES) {
     throw new Error(`Bluesky text is ${graphemes} graphemes, limit is ${BLUESKY_MAX_GRAPHEMES}`);
@@ -22,7 +23,8 @@ export function buildRecord({ text, createdAt, lang = "en", link, title, descrip
   };
   const facets = buildFacets(text);
   if (facets.length) record.facets = facets;
-  if (link) {
+  if (embed) record.embed = embed;
+  else if (link) {
     const external = { uri: link, title: clip(title ?? link, CARD_TITLE_MAX), description: clip(description ?? "", CARD_DESCRIPTION_MAX) };
     if (thumb) external.thumb = thumb;
     record.embed = { $type: "app.bsky.embed.external", external };
@@ -35,7 +37,7 @@ function clip(text, max) {
   return countGraphemes(s) > max ? truncateGraphemes(s, max - 1).trimEnd() + "…" : s;
 }
 
-/** True when a recent post carries this exact text and, if there is a link, the same card URL. */
-export function isDuplicate(recent, { text, link }) {
-  return recent.find((p) => p?.record?.text === text && (!link || p?.embed?.external?.uri === link)) ?? null;
+/** Find a recent post with matching text and the same native embed or card URL. */
+export function isDuplicate(recent, { text, link, embed }) {
+  return recent.find((p) => p?.record?.text === text && (!embed || isDeepStrictEqual(p.record.embed, embed)) && (!link || p?.embed?.external?.uri === link)) ?? null;
 }

@@ -1,9 +1,9 @@
 import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createLinkedIn, postUrl as linkedinUrl } from "./linkedin/client.js";
-import { buildPost } from "./linkedin/posts.js";
+import { mediaBytes, mediaLabel } from "./media.js";
 import { createBluesky, postUrl as blueskyUrl } from "./bluesky/client.js";
-import { buildRecord, isDuplicate } from "./bluesky/embed.js";
+import { prepareBluesky, prepareLinkedIn } from "./prepare.js";
 import { fetchImage, fetchOg } from "./og.js";
 import { parseState, resolveStatus, serializeEntry, MAX_FAILURES } from "./state.js";
 import { linkedinVersion } from "./config.js";
@@ -122,6 +122,7 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
 
   // `recheck` runs on origin's tree before the line is appended again after a
   // rejected push, and throws when the line no longer applies.
+  let treeChanged = false;
   const record = async (entry, recheck) => {
     const line = { ...entry, ts: new Date().toISOString() };
     state.push(line);
@@ -132,6 +133,7 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
     const append = () => appendFile(statePath, serializeEntry(line));
     await append();
     await git.commitAndPush([config.stateFile], `${entry.status}: ${entry.channel} ${entry.file}`, async () => {
+      treeChanged = true;
       await recheck?.();
       await append();
     });
@@ -158,6 +160,9 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
   };
 
   for (const { post, channel, failures } of candidates) {
+    // A previous candidate may have moved the checkout to a newer origin.
+    // Never use a stale candidate after recovering from a rejected push.
+    if (treeChanged) await stillPending(post, channel)();
     const cp = post.channels[channel];
     const label = `${post.file} (${channel}, ${formatLocal(post.atMs, config.timezone)})`;
     const resolveHint = `postkasten resolve ${post.file} ${channel}`;
@@ -171,11 +176,11 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
       continue;
     }
 
-    const fail = async (err) => {
+    const fail = async (err, recheck) => {
       const n = failures + 1;
       log(`failed ${label}: ${err.message}`);
       try {
-        await record({ file: post.file, channel, status: "failed", at: post.at, error: err.message });
+        await record({ file: post.file, channel, status: "failed", at: post.at, error: err.message }, recheck);
       } catch (stateErr) {
         await notify({ title: "postkasten: state lost", priority: "high", tags: ["rotating_light"], message: `${label} failed (${err.message}) and the failed line could not be pushed: ${stateErr.message}` });
         throw stateErr;
@@ -190,18 +195,28 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
     };
 
     // Everything that cannot create a post happens before the intent.
-    let card, image, session;
+    let card, image, session, body, dup;
     try {
-      const needOg = cp.title === undefined || cp.description === undefined || cp.image === undefined;
-      const og = needOg ? await once(`og ${cp.link}`, () => fetchOg(cp.link, fetchResource)) : {};
-      card = { title: cp.title ?? og.title, description: cp.description ?? og.description, image: cp.image ?? og.image };
-      if (!card.title) throw new Error(`${cp.link} has no og:title`);
-      image = card.image ? await once(`image ${card.image}`, () => fetchImage(card.image, fetchResource)) : null;
+      if (cp.link) {
+        const needOg = cp.title === undefined || cp.description === undefined || cp.image === undefined;
+        const og = needOg ? await once(`og ${cp.link}`, () => fetchOg(cp.link, fetchResource)) : {};
+        card = { title: cp.title ?? og.title, description: cp.description ?? og.description, image: cp.image ?? og.image };
+        if (!card.title) throw new Error(`${cp.link} has no og:title`);
+        image = card.image ? await once(`image ${card.image}`, () => fetchImage(card.image, fetchResource)) : null;
+      } else {
+        card = { title: mediaLabel(cp) };
+        if (dryRun) log("[dry run] " + card.title);
+      }
       session = channel === "bluesky"
         ? await once("bluesky", () => loginBluesky(creds, config, apiFetch))
         : await once("linkedin", () => loginLinkedIn(creds, config, apiFetch));
+      const read = asset => mediaBytes(cwd, post.file, asset);
+      const options = { session, cp, read, card, image, visibility, now };
+      if (channel === "bluesky") ({ body, dup } = await prepareBluesky(options));
+      else body = await prepareLinkedIn(options);
     } catch (err) {
-      await fail(err);
+      // A failed upload must never close another publisher's open intent.
+      await fail(err, stillPending(post, channel));
       continue;
     }
 
@@ -214,30 +229,20 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
     }
 
     let result;
-    let sent = false;
     try {
-      if (channel === "bluesky") {
-        const dup = isDuplicate(await session.client.recentPosts(), { text: cp.text, link: cp.link });
-        if (dup) {
-          result = { id: dup.uri, url: blueskyUrl(dup.uri, session.handle), duplicate: true };
-        } else {
-          const thumb = image ? await session.client.uploadBlob(image.bytes, image.contentType) : undefined;
-          const rec = buildRecord({ text: cp.text, createdAt: now, lang: cp.lang ?? "en", link: cp.link, title: card.title, description: card.description, thumb });
-          sent = true;
-          const { uri } = await session.client.createPost(rec);
-          if (!uri) throw new Error("Bluesky createRecord returned no uri");
-          result = { id: uri, url: blueskyUrl(uri, session.handle) };
-        }
+      if (dup) {
+        result = { id: dup.uri, url: blueskyUrl(dup.uri, session.handle), duplicate: true };
+      } else if (channel === "bluesky") {
+        const { uri } = await session.client.createPost(body);
+        if (!uri) throw new Error("Bluesky createRecord returned no uri");
+        result = { id: uri, url: blueskyUrl(uri, session.handle) };
       } else {
-        const thumbnail = image ? await session.client.uploadImage(session.personUrn, image.bytes, image.contentType) : undefined;
-        const body = buildPost({ authorUrn: session.personUrn, text: cp.text, link: cp.link, title: card.title, description: card.description, thumbnail, visibility });
-        sent = true;
         const urn = await session.client.createPost(body);
         if (!urn) throw new Error("LinkedIn created the post but returned no id (x-restli-id)");
         result = { id: urn, url: linkedinUrl(urn) };
       }
     } catch (err) {
-      if (!sent || isRejection(err)) {
+      if (isRejection(err)) {
         await fail(err);
         continue;
       }

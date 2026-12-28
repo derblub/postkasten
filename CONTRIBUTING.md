@@ -14,7 +14,7 @@ Remove tokens, handles and anything private first. `publish --dry-run` prints th
 
 ## Development setup
 
-You need Node 24 or newer and git.
+You need Node 24 or newer, Git and FFmpeg with `ffprobe` and `libx264`.
 
 ```console
 $ git clone https://github.com/derblub/postkasten
@@ -23,7 +23,7 @@ $ npm install
 $ npm test
 ```
 
-The tests need no account and no network: both API clients run against fixtures, and `publish` runs against a fetch double and temporary git repositories. Before you open a pull request, run `npm test` and `npm run lint` and add an entry under "Unreleased" in `CHANGELOG.md`.
+Tests use fixtures, loopback HTTP servers and temporary Git repositories. They need no accounts or external network access. Before you open a pull request, run `npm test` and `npm run lint` and add an entry under "Unreleased" in `CHANGELOG.md`.
 
 ## Where things live
 

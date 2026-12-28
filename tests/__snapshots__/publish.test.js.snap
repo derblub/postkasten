@@ -36,7 +36,7 @@ exports[`publish > publishes both channels with intent and published lines and t
       "content-type": "image/png",
     },
     "method": "PUT",
-    "url": "https://dryrun.invalid/upload",
+    "url": "https://www.linkedin.com/dms-uploads/dryrun/upload",
   },
   {
     "body": {
@@ -120,7 +120,7 @@ https://pushingpixels.at/de/portfolio/zero-downtime-migrations
               "ref": {
                 "$link": "bafydryrun",
               },
-              "size": 1,
+              "size": 4,
             },
             "title": "Zero-downtime migrations",
             "uri": "https://pushingpixels.at/portfolio/zero-downtime-migrations",

@@ -5,10 +5,10 @@ export const TITLE_MAX = 200;
 export const DESCRIPTION_MAX = 300;
 
 /**
- * Body for `POST /rest/posts`: a member post with commentary and an article
- * card. `thumbnail` is an image URN from the Images API.
+ * Body for `POST /rest/posts`: a member post with commentary and native media or
+ * an article card. `thumbnail` is an image URN from the Images API.
  */
-export function buildPost({ authorUrn, text, link, title, description, thumbnail, visibility = "PUBLIC" }) {
+export function buildPost({ authorUrn, text, link, title, description, thumbnail, content, visibility = "PUBLIC" }) {
   const commentary = escapeLittle(text);
   if (commentary.length > LINKEDIN_MAX_COMMENTARY) {
     throw new Error(`LinkedIn commentary is ${commentary.length} characters after escaping, limit is ${LINKEDIN_MAX_COMMENTARY}`);
@@ -21,7 +21,8 @@ export function buildPost({ authorUrn, text, link, title, description, thumbnail
     lifecycleState: "PUBLISHED",
     isReshareDisabledByAuthor: false,
   };
-  if (link) {
+  if (content) post.content = content;
+  else if (link) {
     const article = { source: link, title: clip(title ?? link, TITLE_MAX) };
     if (description) article.description = clip(description, DESCRIPTION_MAX);
     if (thumbnail) article.thumbnail = thumbnail;
