@@ -34,6 +34,12 @@ export async function loadConfig(cwd) {
   if (!/^\d{6}$/.test(String(config.linkedinVersion))) {
     throw new Error(`linkedinVersion must be YYYYMM, got ${config.linkedinVersion}`);
   }
+  const accounts = config.expectedAccounts;
+  if (accounts !== undefined && (!accounts || typeof accounts !== "object" || Array.isArray(accounts) ||
+      Object.entries(accounts).some(([channel, value]) => !["linkedin", "bluesky"].includes(channel) ||
+        typeof value !== "string" || !value.trim() || value !== value.trim()))) {
+    throw new Error("expectedAccounts must map linkedin or bluesky to a non-empty account name");
+  }
   if (config.channels.includes("x")) {
     try { checkAccounts(config.xAccounts); }
     catch (error) { config.xError = error.message; }

@@ -1,3 +1,4 @@
+import { verifyInteractiveAccount } from "../accounts.js";
 import { readFile } from "node:fs/promises";
 import { resolve, dirname } from "node:path";
 import { createBluesky, postUrl, rkeyOf } from "../bluesky/client.js";
@@ -13,9 +14,14 @@ export const usage = [
 
 export async function run(args) {
   const sub = args.positionals[1];
-  const { cwd, config, creds } = await context();
+  const ctx = await context();
+  const { cwd, config, creds } = ctx;
   const client = createBluesky({ service: config.bskyService });
-  const login = () => client.login(creds.bluesky.handle, creds.bluesky.appPassword);
+  const login = async () => {
+    const identity = await client.login(creds.bluesky.handle, creds.bluesky.appPassword);
+    await verifyInteractiveAccount(ctx, "bluesky", identity);
+    return identity;
+  };
 
   if (sub === "profile") {
     const file = args.values.file ?? config.profileFile;

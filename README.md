@@ -108,6 +108,8 @@ Start from [`examples/content-repo`](examples/content-repo): copy it into a priv
 
 `channels` in the config (default LinkedIn and Bluesky) lets you run one channel before the other account is connected; see [docs/ci.md](docs/ci.md).
 
+Run `postkasten doctor` to see which accounts will publish. Pin either or both with [`expectedAccounts`](docs/ci.md#expected-accounts) to catch a login for the wrong account before uploading.
+
 Credentials come from the environment: `LINKEDIN_ACCESS_TOKEN`, `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`, `BLUESKY_HANDLE`, `BLUESKY_APP_PASSWORD`, `NTFY_TOPIC` (optional, ntfy.sh notifications). An empty variable counts as unset. Settings live in `postkasten.config.json` (time zone, due window, LinkedIn API version, branch).
 
 ## How publishing stays safe

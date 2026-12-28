@@ -59,6 +59,21 @@ with the variables in the environment or a `.env` sourced before the command.
 
 State pushes: a rejected push (for example a `resolve` pushed during a run) is retried once on top of origin: the branch is moved to origin and the line appended again. An `intent` line is appended again only if origin still has the (file, channel) pending and the post unchanged; otherwise the run stops without posting. The working copy is never left mid-rebase.
 
+## Expected accounts
+
+Run `postkasten doctor` and check the returned LinkedIn author URN and Bluesky DID and handle. To require a particular destination, add either or both entries to `postkasten.config.json`:
+
+```json
+{
+  "expectedAccounts": {
+    "linkedin": "urn:li:person:example",
+    "bluesky": "writer.example"
+  }
+}
+```
+
+Prefer a DID for Bluesky because handles can change. Handles compare case-insensitively without a leading @. DIDs and LinkedIn person URNs must match exactly. Leaving a channel out uses the signed-in account and prints a hint in `doctor`. A mismatch fails that channel and triggers a notification. No media or post is sent for it and no attempt is recorded. The other channels can continue. The check also applies to test posts and Bluesky profile updates. Offline previews use simulated identities and skip this check.
+
 ## Enabling channels one at a time
 
 `channels` in `postkasten.config.json` (default `["linkedin", "bluesky"]`) lists the channels the publisher serves. A channel that is not listed is left alone: its posts stay pending, no state line is written, `doctor` skips its checks. Useful while one account is not connected yet. When you enable it later, posts whose `at` is already past the due window get a `skipped` line on the next run; set a new `at` for the ones you still want out. A file whose other channel was already published keeps that `published` line whatever `at` says.

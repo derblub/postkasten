@@ -386,3 +386,25 @@ describe("publish with real git", () => {
     await expect(createGit({ cwd: dir, user }).preflight()).rejects.toThrow(/push options/);
   });
 });
+
+it("reports unexpected identities before fetching cards, uploading or recording attempts", async () => {
+  const dir = await tempRepo();
+  const expectedAccounts = { linkedin: "urn:li:person:other", bluesky: "h.example" };
+  await writeFile(join(dir, "postkasten.config.json"), JSON.stringify({ expectedAccounts }));
+  const resources = countingResources();
+  const { summary, notifications, requests } = await run(dir, { fetchResource: resources.fetch });
+  expect(summary.failed).toHaveLength(2);
+  expect(notifications.map(n => n.message)).toEqual([
+    expect.stringContaining("expectedAccounts.linkedin mismatch"), expect.stringContaining("expectedAccounts.bluesky mismatch"),
+  ]);
+  expect(requests).toHaveLength(2);
+  expect(resources.calls).toEqual([]);
+  expect(await readState(dir)).toEqual([]);
+});
+
+it.each(["did:plc:dryrun", "DryRun.invalid"])("accepts a verified author and Bluesky %s", async bluesky => {
+  const dir = await tempRepo();
+  const expectedAccounts = { linkedin: "urn:li:person:DRYRUN", bluesky };
+  await writeFile(join(dir, "postkasten.config.json"), JSON.stringify({ expectedAccounts }));
+  expect((await run(dir)).summary.published).toHaveLength(2);
+});

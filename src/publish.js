@@ -1,3 +1,4 @@
+import { AccountMismatch, checkAccount } from "./accounts.js";
 import { createHash } from "node:crypto";
 import { sessionX } from "./x/auth.js";
 import { gitStore } from "./x/store.js";
@@ -288,6 +289,13 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
           body.media = { media_ids };
         }
       } else {
+        const login = async () => channel === "bluesky"
+          ? await once("bluesky", () => loginBluesky(creds, config, apiFetch))
+          : await once("linkedin", () => loginLinkedIn(creds, config, apiFetch));
+        if (!dryRun && config.expectedAccounts?.[channel] !== undefined) {
+          session = await login();
+          checkAccount(config, channel, session);
+        }
         if (cp.link && dryRun && !fetchResource) {
           card = { title: cp.title ?? cp.link, description: cp.description ?? "" };
           log("[dry run] offline card placeholder for " + cp.link);
@@ -301,9 +309,7 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
           card = { title: mediaLabel(cp) };
           if (dryRun) log("[dry run] " + card.title);
         }
-        session = channel === "bluesky"
-          ? await once("bluesky", () => loginBluesky(creds, config, apiFetch))
-          : await once("linkedin", () => loginLinkedIn(creds, config, apiFetch));
+        session ??= await login();
         const read = asset => mediaBytes(cwd, post.file, asset);
         const options = { session, cp, read, card, image, visibility, now };
         if (channel === "bluesky") ({ body, dup } = await prepareBluesky(options));
@@ -312,6 +318,14 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
     } catch (err) {
       if (err instanceof XWait) {
         wait(post, channel, err.message);
+        continue;
+      }
+      if (err instanceof AccountMismatch) {
+        summary.failed.push({ file: post.file, channel, error: err.message });
+        log(label + " " + err.message);
+        await once("notify/" + channel, () => notify({
+          title: "postkasten: account mismatch", priority: "high", message: err.message,
+        }));
         continue;
       }
       // A failed upload must never close another publisher's open intent.
@@ -409,6 +423,6 @@ async function loginLinkedIn(creds, config, apiFetch) {
 
 async function loginBluesky(creds, config, apiFetch) {
   const client = createBluesky({ fetch: apiFetch, service: config.bskyService });
-  const { handle } = await client.login(creds.bluesky.handle, creds.bluesky.appPassword);
-  return { client, handle };
+  const { handle, did } = await client.login(creds.bluesky.handle, creds.bluesky.appPassword);
+  return { client, handle, did };
 }

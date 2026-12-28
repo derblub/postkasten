@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Optional `expectedAccounts` checks for LinkedIn and Bluesky. `doctor` shows the signed-in accounts.
+
 ## [0.4.0] - 2026-12-28
 
 ### Added
