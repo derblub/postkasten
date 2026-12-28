@@ -63,9 +63,13 @@ English text for Bluesky, 300 graphemes at most. The link card comes from `link`
 
 Title, description and image of the link card are read from the page's Open Graph tags at publish time (LinkedIn does not scrape links posted through its API). Override them per channel with `title`, `description`, `image`.
 
+### Text only (unreleased)
+
+To publish just the section text, set `text: true` in the channel block. A missing link without an explicit mode is still an error. See the [two-channel example](docs/post-format.md#text-only).
+
 ### Images and video
 
-Each channel can use a link card, an image list or one video. For example, replace the Bluesky front matter block with this one and put any URL in the text.
+Each channel can use text alone, a link card, an image list or one video. For example, replace the Bluesky front matter block with this one and put any URL in the text.
 
 ```yaml
 bluesky:

@@ -1,10 +1,11 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { parseFrontmatter } from "./frontmatter.js";
+import { findUrls } from "./text/facets.js";
 import { parseAt } from "./schedule.js";
 
 export const CHANNELS = ["linkedin", "bluesky"];
-const CHANNEL_KEYS = new Set(["link", "title", "description", "image", "lang", "images", "video"]);
+const CHANNEL_KEYS = new Set(["text", "link", "title", "description", "image", "lang", "images", "video"]);
 
 /**
  * A post file: front matter with `at` and one block per channel, then a
@@ -31,9 +32,14 @@ export function parsePost(source, file) {
     const text = sections[channel];
     if (meta === undefined && text === undefined) continue;
     if (meta === undefined) throw new Error(`section \`## ${channel}\` has no \`${channel}:\` block in the front matter`);
-    if (typeof meta !== "object") throw new Error(`\`${channel}:\` must be a block with a link, images or video`);
+    if (typeof meta !== "object") throw new Error(`\`${channel}:\` must be a block with text: true, a link, images or video`);
     if (text === undefined) throw new Error(`\`${channel}:\` block has no \`## ${channel}\` section`);
-    if ("images" in meta || "video" in meta) {
+    if ("text" in meta) {
+      if (meta.text !== "true" || Object.keys(meta).some(key => key !== "text" && key !== "lang")) {
+        throw new Error(channel + ": text-only posts require text: true and allow only an optional lang");
+      }
+      if (findUrls(text.toLowerCase()).length) throw new Error(channel + ": text-only posts cannot contain a URL");
+    } else if ("images" in meta || "video" in meta) {
       if (["link", "title", "image", "description"].some(key => key in meta) || ("images" in meta && "video" in meta)) {
         throw new Error(channel + ": choose exactly one of a link card, images or video");
       }

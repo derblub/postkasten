@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Use `text: true` per channel to publish plain text on LinkedIn or Bluesky without a card or media. A missing link still fails validation unless another format is selected.
+
 ## [0.2.0] - 2026-12-28
 
 ### Added

@@ -46,6 +46,36 @@ const lines = async (dir, channel) => (await readState(dir)).filter((e) => !chan
 
 
 describe("publish", () => {
+  it("publishes text without a card, uploads or an embed on either channel", async () => {
+    const dir = await tempRepo();
+    await writeFile(join(dir, FILE), `---
+at: ${AT}
+linkedin:
+  text: true
+bluesky:
+  text: true
+  lang: fr
+---
+## linkedin
+Next stop (Monday)
+## bluesky
+Bonjour #Paris
+`);
+    const resources = countingResources();
+    const { summary, requests } = await run(dir, { fetchResource: resources.fetch });
+    expect(summary.published).toHaveLength(2);
+    expect(resources.calls).toEqual([]);
+    expect(requests.some(r => /upload/i.test(r.url))).toBe(false);
+    const post = requests.find(r => r.url.endsWith("/rest/posts")).body;
+    expect(post.commentary).toBe("Next stop \\(Monday\\)");
+    expect(post).not.toHaveProperty("content");
+    const { record } = requests.find(r => r.url.endsWith("com.atproto.repo.createRecord")).body;
+    expect(record).toMatchObject({ text: "Bonjour #Paris", langs: ["fr"], createdAt: expect.any(String) });
+    expect(record.facets[0].features[0].tag).toBe("Paris");
+    expect(record).not.toHaveProperty("embed");
+    expect(await lines(dir)).toEqual(["linkedin:intent", "linkedin:published", "bluesky:intent", "bluesky:published"]);
+  });
+
   it("does nothing before the post is due", async () => {
     const dir = await tempRepo();
     const git = createNullGit();

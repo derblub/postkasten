@@ -27,6 +27,7 @@ Text for Bluesky.
 | --- | --- | --- |
 | `at` | yes | Publish time with explicit offset (`+02:00`, `+01:00`, `Z`). The post goes out in the first scheduler slot at or after this time. |
 | `<channel>` | per channel | A block per channel you want to post to: `linkedin`, `bluesky`. A channel without a block and without a section is skipped. |
+| `<channel>.text` | text only | Set to `true` to publish the section without a link or media. |
 | `<channel>.link` | cards only | The URL of the link card. LinkedIn shows it as an article card, Bluesky as an external embed. |
 | `<channel>.title`, `.description`, `.image` | no | Override the page's `og:title`, `og:description`, `og:image`. The image must be PNG or JPEG under 1 MB. |
 | `<channel>.images` | image posts | A list of local files with alt text. |
@@ -34,6 +35,30 @@ Text for Bluesky.
 | `<channel>.lang` | no | BCP 47 language of Bluesky text and video captions, default `en`. |
 
 The parser understands scalars, channel blocks and media fields with two-space indentation, quoted strings and `#` comments. Nothing else. In double quotes, `\"` and `\\` are escapes; in single quotes, `''` is a literal `'`. Text after a closing quote other than a comment is an error. A `#` after whitespace starts a comment, so a value containing ` #` (`Folge #3`) must be quoted. A leading UTF-8 byte order mark is ignored.
+
+## Text only
+
+Choose the format separately for each channel. Keep the actual words in the Markdown sections.
+
+```markdown
+---
+at: 2027-01-19T09:00:00+01:00
+linkedin:
+  text: true
+bluesky:
+  text: true
+  lang: fr
+---
+## linkedin
+The workshop opens at nine.
+
+## bluesky
+L’atelier ouvre à neuf heures.
+```
+
+Only `lang` can accompany `text: true`. The section must be nonempty and contain no HTTP or HTTPS URL. Hashtags still work. Omitting `link` alone does not select text mode. Both `plan` and `publish --dry-run` label this format `text only`.
+
+The [LinkedIn Posts API text-only example](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api?view=li-lms-2026-09#text-only-post-creation-sample-request) sends `commentary` without `content`. The [Bluesky post schema](https://github.com/bluesky-social/atproto/blob/main/packages/api/lexicons/app/bsky/feed/post.json) requires `text` and `createdAt` and allows omitting `embed`. A recent Bluesky card or photo with the same caption does not count as a duplicate of a text-only post.
 
 ## Sections
 
@@ -60,7 +85,7 @@ The parser understands scalars, channel blocks and media fields with two-space i
 
 ## Native media
 
-Pick one of `link`, `images` or `video` per channel. Only cards take `title`, `description` and `image`. With native media, put an optional full URL in the section text. Bluesky links it with a facet and counts it toward the 300 graphemes. See the [complete example](../examples/native-media.md).
+Pick one of `text: true`, `link`, `images` or `video` per channel. Only cards take `title`, `description` and `image`. With native media, put an optional full URL in the section text. Bluesky links it with a facet and counts it toward the 300 graphemes. See the [complete example](../examples/native-media.md).
 
 ```yaml
 linkedin:
