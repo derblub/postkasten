@@ -63,7 +63,7 @@ English text for Bluesky, 300 graphemes at most. The link card comes from `link`
 
 Title, description and image of the link card are read from the page's Open Graph tags at publish time (LinkedIn does not scrape links posted through its API). Override them per channel with `title`, `description`, `image`.
 
-### Images and video (unreleased)
+### Images and video
 
 Each channel can use a link card, an image list or one video. For example, replace the Bluesky front matter block with this one and put any URL in the text.
 
@@ -81,7 +81,7 @@ Install FFmpeg with `ffprobe` for native media. Commit the files next to the pos
 Node 24 or newer.
 
 ```sh
-npm install github:derblub/postkasten#v0.1.3
+npm install github:derblub/postkasten#v0.2.0
 npx postkasten --help
 ```
 
