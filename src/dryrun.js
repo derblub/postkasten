@@ -77,7 +77,7 @@ function fakeResponse(url, init) {
   if (url.includes("getServiceAuth")) return json({ token: "dry" });
   if (url.includes("uploadVideo")) return json({ jobStatus: { jobId: "dryrun", state: "JOB_STATE_CREATED" } });
   if (url.includes("getJobStatus")) return json({ jobStatus: {
-    jobId: "dryrun", state: "JOB_STATE_COMPLETED",
+    jobId: "dryrun", did: "did:plc:dryrun", state: "JOB_STATE_COMPLETED",
     blob: { $type: "blob", ref: { $link: "bafyvideo" }, mimeType: "video/mp4", size: 1 },
   } });
   if (url.includes("uploadBlob")) return json({ blob: {

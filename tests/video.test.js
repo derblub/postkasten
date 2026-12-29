@@ -93,3 +93,15 @@ it("rejects a resumed LinkedIn video owned by another member before use", async 
   await expect(client.uploadVideo(owner, undefined, { resume: "urn:li:video:example" })).rejects.toThrow(/owner/);
   expect(calls).toEqual(["GET"]);
 });
+
+it.each(["jobId", "state", "did"])("requires %s before using a resumed Bluesky blob", async field => {
+  const identity = { did: "did:plc:test", handle: "test.invalid", accessJwt: "fake" };
+  const jobStatus = { jobId: "job", state: "JOB_STATE_COMPLETED", did: identity.did,
+    blob: { ref: { $link: "sample" }, mimeType: "video/mp4" } };
+  const client = createBluesky({ fetch: async url =>
+    Response.json(url.includes("createSession") ? identity : { jobStatus }) });
+  await client.login("test.invalid", "fake");
+  expect(await client.uploadVideo(undefined, "job")).toEqual(jobStatus.blob);
+  delete jobStatus[field];
+  await expect(client.uploadVideo(undefined, "job")).rejects.toThrow(/Bluesky video/);
+});
