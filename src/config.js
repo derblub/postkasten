@@ -60,6 +60,9 @@ async function readConfig(cwd) {
     if (err.code !== "ENOENT") throw new Error(`postkasten.config.json: ${err.message}`);
   }
   const config = { ...structuredClone(DEFAULT_CONFIG), ...overrides, gitUser: { ...DEFAULT_CONFIG.gitUser, ...overrides.gitUser } };
+  if (!Number.isFinite(config.dueWindowHours) || config.dueWindowHours < 0) {
+    throw new Error("dueWindowHours must be a non-negative number");
+  }
   if (!Array.isArray(config.channels) || config.channels.some((c) => !["linkedin", "bluesky", "x"].includes(c))) {
     throw new Error(`channels must be a list of "linkedin", "bluesky" or "x", got ${JSON.stringify(config.channels)}`);
   }
