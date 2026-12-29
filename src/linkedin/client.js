@@ -1,3 +1,4 @@
+import { LINKEDIN_VERSION_PATTERN } from "../config.js";
 import { uploadVideo } from "./video.js";
 import { ApiError, shortBody } from "../errors.js";
 
@@ -10,7 +11,7 @@ const TIMEOUT_MS = 30_000;
  */
 export function createLinkedIn({ fetch: fetchImpl = globalThis.fetch, token, version, base = LINKEDIN_API }) {
   if (!token) throw new Error("LinkedIn access token is missing (LINKEDIN_ACCESS_TOKEN)");
-  if (!/^\d{6}$/.test(String(version))) throw new Error(`LinkedIn-Version must be YYYYMM, got ${version}`);
+  if (!LINKEDIN_VERSION_PATTERN.test(String(version))) throw new Error(`LinkedIn-Version must be YYYYMM, got ${version}`);
 
   async function request(method, path, { body, headers = {}, raw = false, signal } = {}) {
     const res = await fetchImpl(`${base}${path}`, {

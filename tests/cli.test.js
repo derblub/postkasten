@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { readFile, writeFile } from "node:fs/promises";
-import { credentials, linkedinVersion } from "../src/config.js";
+import { credentials, linkedinVersion, loadConfig } from "../src/config.js";
 import { createRecordingFetch } from "../src/dryrun.js";
 import { expiryWarning } from "../src/cli/doctor.js";
 import { openIntents, resolveStatus } from "../src/state.js";
@@ -144,4 +144,11 @@ it.each(["--drop", "--published"])("resolves two legacy intents one at a time wi
   const final = await readState(cwd);
   expect(openIntents(final)).toEqual([]);
   expect(resolveStatus(final, file, channel, at).status).toBe(action === "--drop" ? "pending" : "published");
+});
+
+it.each(["202600", "202613"])("rejects an impossible LinkedIn version month %s", async version => {
+  const cwd = await tempRepo();
+  await writeFile(join(cwd, "postkasten.config.json"), JSON.stringify({ linkedinVersion: version }));
+  await expect(loadConfig(cwd)).rejects.toThrow(/YYYYMM/);
+  expect(() => linkedinVersion(credentials({ LINKEDIN_VERSION: version }), {})).toThrow(/YYYYMM/);
 });
