@@ -152,3 +152,22 @@ it.each(["202600", "202613"])("rejects an impossible LinkedIn version month %s",
   await expect(loadConfig(cwd)).rejects.toThrow(/YYYYMM/);
   expect(() => linkedinVersion(credentials({ LINKEDIN_VERSION: version }), {})).toThrow(/YYYYMM/);
 });
+
+it("previews only outstanding channels and reports an unresolved attempt", async () => {
+  const cwd = await tempRepo();
+  const file = "posts/2026-09-29-example.md";
+  const at = "2026-09-29T08:30:00+02:00";
+  const done = { file, channel: "linkedin", at, status: "published" };
+  const open = { file, channel: "bluesky", at, status: "intent", attemptId: "first" };
+  const preview = () => promisify(execFile)(process.execPath, [BIN, "publish", "--dry-run", "--now", at], { cwd, env: {} });
+  await writeState(cwd, [done]);
+  const { stdout } = await preview();
+  expect(JSON.parse(stdout).summary.published.map(item => item.channel)).toEqual(["bluesky"]);
+  await writeState(cwd, [done, open]);
+  const blocked = await preview().catch(error => error);
+  expect(blocked.code).toBe(1);
+  expect(JSON.parse(blocked.stdout)).toMatchObject({
+    summary: { published: [], blocked: [{ file, channel: "bluesky" }] }, requests: [],
+  });
+  expect(await readState(cwd)).toEqual([done, open]);
+});
