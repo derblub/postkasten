@@ -107,12 +107,36 @@ Bonjour #Paris
     expect(stripped).toMatchSnapshot();
   });
 
+  it("rejects a non-boolean notifyOnSuccess", async () => {
+    const dir = await tempRepo();
+    await writeFile(join(dir, "postkasten.config.json"), '{"notifyOnSuccess":"false"}');
+    await expect(loadConfig(dir)).rejects.toThrow("notifyOnSuccess must be true or false");
+  });
+
+  it("reports each failure once and stays silent after giving up with success notifications off", async () => {
+    const dir = await tempRepo();
+    await writeFile(join(dir, "postkasten.config.json"), '{"notifyOnSuccess":false}');
+    const api = fakeApi(url => url.includes("/rest/posts") ? new Response("bad", { status: 422 }) : undefined);
+    const notifications = [];
+    const publishOnce = () => run(dir, { apiFetch: api.fetch, notifications });
+    expect((await publishOnce()).summary.published).toHaveLength(1);
+    await publishOnce();
+    await publishOnce();
+    expect((await publishOnce()).summary.givenUp).toHaveLength(1);
+    expect(notifications.map(n => n.title)).toEqual([
+      "postkasten: linkedin failed (1/3)",
+      "postkasten: linkedin failed (2/3)",
+      "postkasten: giving up on linkedin",
+    ]);
+  });
+
   it("skips posts that are overdue beyond the window", async () => {
     const dir = await tempRepo();
+    await writeFile(join(dir, "postkasten.config.json"), '{"notifyOnSuccess":false}');
     const { summary, notifications } = await run(dir, { nowMs: DUE + 13 * 3_600_000 });
     expect(summary.skipped).toHaveLength(2);
     expect((await readState(dir)).every((e) => e.status === "skipped" && e.at === AT)).toBe(true);
-    expect(notifications[0].title).toBe("postkasten: post skipped");
+    expect(notifications.map(n => n.title)).toEqual(["postkasten: post skipped", "postkasten: post skipped"]);
   });
 
   it("records a failure, keeps the other channel going and gives up after three", async () => {
@@ -179,11 +203,13 @@ Bonjour #Paris
     ["a 201 without id", () => new Response("", { status: 201 })],
   ])("leaves the intent open when LinkedIn's create answers with %s", async (_, answer) => {
     const dir = await tempRepo();
+    await writeFile(join(dir, "postkasten.config.json"), '{"notifyOnSuccess":false}');
     const api = fakeApi((url, init) => (url.includes("/rest/posts") && init.method === "POST" ? answer() : undefined));
     const { summary, notifications } = await run(dir, { apiFetch: api.fetch });
     expect(summary.failed).toEqual([{ file: FILE, channel: "linkedin", error: expect.any(String), note: "outcome unknown, intent left open" }]);
     expect(summary.published.map((p) => p.channel)).toEqual(["bluesky"]);
     expect(await lines(dir, "linkedin")).toEqual(["linkedin:intent"]);
+    expect(notifications).toHaveLength(1);
     expect(notifications[0]).toMatchObject({ title: "postkasten: linkedin outcome unknown", message: expect.stringContaining(`postkasten resolve ${FILE} linkedin`) });
 
     const again = fakeApi(() => undefined);
@@ -555,10 +581,11 @@ it.each(["intent", "published"])("checks required notifications again at a rejec
   const git = { ...createNullGit(), commitAndPush: async (_, message, reapply) => {
     if (!message.startsWith(phase + ":")) return;
     await writeState(dir, (await readState(dir)).slice(0, -1));
-    await writeFile(path, '{"channels":["linkedin"],"notificationsRequired":true}');
+    await writeFile(path, '{"channels":["linkedin"],"notificationsRequired":true,"notifyOnSuccess":false}');
     await reapply();
   } };
-  const { summary, requests } = await run(dir, { git });
+  const { summary, requests, notifications } = await run(dir, { git });
+  expect(notifications).toEqual([]);
   expect(summary.notificationFailed).toBe(true);
   expect(exitCode(summary)).toBe(1);
   expect(requests.filter(r => r.url.endsWith("/posts"))).toHaveLength(1);

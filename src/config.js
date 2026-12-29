@@ -11,6 +11,7 @@ export const DEFAULT_CONFIG = {
   timezone: "Europe/Vienna",
   dueWindowHours: 12,
   notificationsRequired: false,
+  notifyOnSuccess: true,
   linkedinVersion: "202609",
   bskyService: "https://bsky.social",
   branch: "main",
@@ -62,8 +63,8 @@ async function readConfig(cwd) {
   if (!/^\d{6}$/.test(String(config.linkedinVersion))) {
     throw new Error(`linkedinVersion must be YYYYMM, got ${config.linkedinVersion}`);
   }
-  if (typeof config.notificationsRequired !== "boolean") {
-    throw new Error("notificationsRequired must be true or false");
+  for (const key of ["notificationsRequired", "notifyOnSuccess"]) {
+    if (typeof config[key] !== "boolean") throw new Error(`${key} must be true or false`);
   }
   const accounts = config.expectedAccounts;
   if (accounts !== undefined && (!accounts || typeof accounts !== "object" || Array.isArray(accounts) ||
