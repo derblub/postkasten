@@ -1,6 +1,6 @@
 import { VideoPending } from "./processing.js";
 import { AccountMismatch, checkAccount } from "./accounts.js";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { sessionX } from "./x/auth.js";
 import { gitStore } from "./x/store.js";
 import { createX, XWait } from "./x/client.js";
@@ -171,7 +171,7 @@ export async function publish({ cwd, config, creds, nowMs, git, notify: send, fe
   // `recheck` runs on origin's tree before the line is appended again after a
   // rejected push, and throws when the line no longer applies.
   let treeChanged = false;
-  const record = async (entry, recheck) => {
+  const appendEvent = async (entry, recheck) => {
     const line = { ...entry, ts: new Date().toISOString() };
     state.push(line);
     if (dryRun) {
@@ -182,7 +182,23 @@ export async function publish({ cwd, config, creds, nowMs, git, notify: send, fe
     await append();
     await git.commitAndPush([config.stateFile], `${entry.status}: ${entry.channel} ${entry.file}`, async () => {
       treeChanged = true;
+      const latest = parseState(await readOptional(statePath));
+      const sameKey = e => e.file === line.file && e.channel === line.channel;
+      const remote = latest.filter(sameKey);
+      // A successful push can lose its acknowledgement. Never replay its
+      // result over a later attempt, or dispatch on an ambiguous intent.
+      if (remote.some(e => e.attemptId === line.attemptId && e.status === line.status && e.id === line.id)) {
+        if (line.status === "intent") throw new Error("intent already on origin, check before resolving");
+        // A checkpoint can be followed by another publisher's intent.
+        // Resume from the synced log on the next run instead of proceeding.
+        if (line.status === "processing") throw new XWait("processing already on origin");
+        return false;
+      }
       await recheck?.();
+      const before = state.slice(0, -1).filter(sameKey);
+      if (JSON.stringify(remote) !== JSON.stringify(before)) {
+        throw new Error(`${line.file} ${line.channel} history changed on origin`);
+      }
       await append();
     });
   };
@@ -254,6 +270,10 @@ export async function publish({ cwd, config, creds, nowMs, git, notify: send, fe
     const label = `${post.file} (${channel}${account}, ${formatLocal(post.atMs, config.timezone)})`;
     const resolveHint = `postkasten resolve ${post.file} ${channel}`;
 
+    // Preparation events precede the intent. Give them the same identity
+    // without writing an intent until creation is actually possible.
+    const attemptId = randomUUID();
+    const record = (event, recheck) => appendEvent({ ...event, attemptId }, recheck);
     const hours = overdueHours(post.atMs, nowMs);
     if (hours > config.dueWindowHours) {
       await record({ file: post.file, channel, status: "skipped", at: post.at, reason: `overdue ${hours.toFixed(1)}h` });
@@ -320,7 +340,11 @@ export async function publish({ cwd, config, creds, nowMs, git, notify: send, fe
             const checkpoint = (id, seconds) => record({
               file: post.file, channel, at: post.at, userId: slot.userId, status: "processing", oid: asset.oid, id,
               expires: Number.isSafeInteger(seconds) ? clock() + seconds * 1000 : null,
-            }, stillPending(post, channel));
+            }, stillPending(post, channel)).catch(error => {
+              // A state conflict must never become an upload failure on the new tree.
+              if (error instanceof XWait) throw error;
+              throw new CheckpointError(error.message, { cause: error });
+            });
             media_ids.push(await session.client.upload(asset, await mediaBytes(cwd, post.file, asset), { resume, checkpoint }));
           }
           body.media = { media_ids };
@@ -391,6 +415,7 @@ export async function publish({ cwd, config, creds, nowMs, git, notify: send, fe
         }));
         continue;
       }
+      if (err instanceof CheckpointError) throw err;
       // A failed upload must never close another publisher's open intent.
       try { await fail(err, stillPending(post, channel)); }
       catch (error) {
@@ -472,6 +497,8 @@ export async function publish({ cwd, config, creds, nowMs, git, notify: send, fe
   }
   return summary;
 }
+
+class CheckpointError extends Error {}
 
 /** An HTTP answer that proves nothing was created (4xx except timeout and rate limit). */
 function isRejection(err) {

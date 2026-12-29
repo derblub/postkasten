@@ -57,7 +57,9 @@ with the variables in the environment or a `.env` sourced before the command.
    - If the `intent` line cannot be pushed, or another run pushed a line for the same (file, channel) or changed the post in the meantime, the run stops before posting. If the `published` line cannot be pushed after the post went out, the run stops with a "state lost" notification that carries the post's id/URL and the exact `postkasten resolve … --published <id>` command; nothing is recorded as failed.
 8. Exit code 1 for failures, blocked posts, invalid queue files or notification errors.
 
-State pushes: a rejected push (for example a `resolve` pushed during a run) is retried once on top of origin: the branch is moved to origin and the line appended again. An `intent` line is appended again only if origin still has the (file, channel) pending and the post unchanged; otherwise the run stops without posting. The working copy is never left mid-rebase.
+New log entries carry an `attemptId` linking preparation, intent and outcome. An outcome only closes its own intent. Older entries without this field still pair by append order. Use the current `resolve` command to preserve the association.
+
+After a rejected push, the publisher fetches origin and retries once. It skips an outcome already present on origin and refuses to append over changed history for the same file and channel. An intent also requires an unchanged post that is still pending. If a pushed intent is already on origin but its confirmation was lost, check the platform and resolve it manually.
 
 ## Expected accounts
 

@@ -353,6 +353,26 @@ it("reports one connection error per account and never exchanges again in the sa
   expect(notify.mock.calls.map(([n]) => n.title)).toEqual(["postkasten: X abc", "postkasten: X other"]);
 });
 
+it("does not continue from an accepted checkpoint followed by a newer intent", async () => {
+  await setupMedia("video");
+  const recorder = createRecordingFetch();
+  const api = async (url, init) => {
+    if (url.endsWith("/me")) return Response.json({ data: { id: "123" } });
+    if (url.endsWith("/1/finalize")) return Response.json({ data: { id: "1", processing_info: { state: "pending" } } });
+    return recorder.fetch(url, init);
+  };
+  const git = { ...createNullGit(), commitAndPush: async (_, message, reapply) => {
+    if (!message.startsWith("processing:")) return;
+    const [job] = await readState(cwd);
+    await writeState(cwd, [job, { file, channel: "x", at, status: "intent", attemptId: "another" }]);
+    await reapply();
+  } };
+  expect((await run(api, { git })).waiting).toHaveLength(1);
+  expect((await run(api)).blocked).toHaveLength(1);
+  expect((await readState(cwd)).map(e => e.status)).toEqual(["processing", "intent"]);
+  expect(recorder.requests.some(r => r.url.endsWith("/tweets"))).toBe(false);
+});
+
 it("starts a fresh upload after a resumed video fails", async () => {
   await setupMedia("video");
   const recorder = createRecordingFetch();

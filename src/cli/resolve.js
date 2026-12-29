@@ -23,6 +23,6 @@ export async function run(args) {
   } else {
     throw new Error("pass --published <id> (it is on the platform) or --drop (it is not)");
   }
-  await appendFile(statePath, serializeEntry({ ...entry, ts: new Date().toISOString() }));
+  await appendFile(statePath, serializeEntry({ ...entry, attemptId: open.attemptId, ts: new Date().toISOString() }));
   log(`wrote ${entry.status} line for ${file} ${channel}; commit and push ${config.stateFile}`);
 }

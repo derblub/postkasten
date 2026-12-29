@@ -476,3 +476,41 @@ it("checks notification requirements on the synced tree", async () => {
     '{"channels":[],"notificationsRequired":true}') };
   expect(exitCode((await run(dir, { git })).summary)).toBe(1);
 });
+
+it("does not replay a failed result over a newer uncertain attempt after a lost push reply", async () => {
+  const dir = await tempRepo();
+  await writeFile(join(dir, "postkasten.config.json"), '{"channels":["linkedin"]}');
+  let creates = 0;
+  const uncertain = fakeApi(url => {
+    if (url.endsWith("/posts")) {
+      creates++;
+      throw new Error("lost create reply");
+    }
+  });
+  const rejected = fakeApi(url => url.endsWith("/posts") ? new Response("", { status: 400 }) : undefined);
+  const git = { ...createNullGit(), commitAndPush: async (_, message, reapply) => {
+    if (!message.startsWith("failed:")) return;
+    await run(dir, { apiFetch: uncertain.fetch });
+    expect(await reapply()).toBe(false);
+  } };
+  await run(dir, { apiFetch: rejected.fetch, git });
+  expect((await run(dir, { apiFetch: uncertain.fetch })).summary.blocked).toHaveLength(1);
+  const state = await readState(dir);
+  expect(state.map(e => e.status)).toEqual(["intent", "failed", "intent"]);
+  expect(state[0].attemptId).toBeTruthy();
+  expect(state[1].attemptId).toBe(state[0].attemptId);
+  expect(state[2].attemptId).not.toBe(state[0].attemptId);
+  expect(creates).toBe(1);
+});
+
+it("refuses a published result when the original intent is no longer open on origin", async () => {
+  const dir = await tempRepo();
+  const git = { ...createNullGit(), commitAndPush: async (_, message, reapply) => {
+    if (!message.startsWith("published:")) return;
+    const [intent] = await readState(dir);
+    await writeState(dir, [intent, { ...intent, status: "resolved" }, { ...intent, attemptId: "later" }]);
+    await reapply();
+  } };
+  await expect(run(dir, { git })).rejects.toThrow(/history changed/);
+  expect(await lines(dir)).toEqual(["linkedin:intent", "linkedin:resolved", "linkedin:intent"]);
+});

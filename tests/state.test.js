@@ -52,3 +52,23 @@ describe("helpers", () => {
     ]);
   });
 });
+
+it.each(["failed", "published", "resolved", "processing"])("keeps a newer intent open after a stale %s", status => {
+  const open = line("intent", { attemptId: "second" });
+  const entries = [line("intent", { attemptId: "first" }), line("failed", { attemptId: "first" }),
+    open, line(status, { attemptId: "first" }), line("failed")];
+  expect(openIntents(entries)).toEqual([open]);
+  expect(resolveStatus(entries, F, "linkedin", AT)).toMatchObject({ status: "blocked", entry: open });
+});
+
+it("ignores an exact replay of a legacy failure after a newer intent", () => {
+  const entries = [line("intent"), line("failed"), line("intent"), line("failed")];
+  expect(resolveStatus(entries, F, "linkedin", AT).status).toBe("blocked");
+});
+
+it("keeps ambiguous legacy histories blocked", () => {
+  for (const entries of [
+    [line("intent"), line("intent"), line("failed")],
+    [line("intent"), line("failed", { at: "2030-01-01T00:00:00Z" })],
+  ]) expect(resolveStatus(entries, F, "linkedin", AT).status).toBe("blocked");
+});
