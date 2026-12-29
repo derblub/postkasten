@@ -63,6 +63,14 @@ New log entries carry an `attemptId` linking preparation, intent and outcome. An
 
 After a rejected push, the publisher fetches origin and retries once. It skips an outcome already present on origin and refuses to append over changed history for the same file and channel. Both intents and skips require an unchanged post that is still pending under the same channel policy and due window. If a pushed intent is already on origin but its confirmation was lost, check the platform and resolve it manually.
 
+## Upgrading or rolling back
+
+Never run two versions against the same queue at the same time. Before either an upgrade or a rollback, pause the schedules, drain running jobs and cancel queued jobs that use the outgoing version. Sync the latest history and run `doctor` with the outgoing version. Check each open intent on the platform and use `resolve` with that version. Commit and push the resolutions. Confirm there are no open intents before switching every publisher and resuming schedules.
+
+If several intents are open for one file and channel, resolve them one at a time. For older entries without an attempt ID, `resolve` takes the last open entry first. A partial drop writes `resolved_partial` so older readers keep the block. Each existing `failed` line still counts toward the limit for its scheduled time.
+
+Older versions cannot associate a late failure with a particular attempt. If versions have already overlapped, inspect the history and platform with the newer version before restarting any jobs. An older reader can mistake an uncertain outcome for permission to post again.
+
 ## Expected accounts
 
 Run `postkasten doctor` and check the returned LinkedIn author URN and Bluesky DID and handle. To require a particular destination, add either or both entries to `postkasten.config.json`:

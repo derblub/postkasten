@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Version changes
+
+- Before upgrading or rolling back, stop all publishers and resolve every open intent with the outgoing version. Never run two versions on the same queue at once. See [the upgrade and rollback steps](docs/ci.md#upgrading-or-rolling-back).
+
 ### Added
 
 - Optional `expectedAccounts` checks for LinkedIn and Bluesky. `doctor` shows the signed-in accounts.
