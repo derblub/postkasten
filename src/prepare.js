@@ -1,7 +1,7 @@
 import { buildRecord, isDuplicate } from "./bluesky/embed.js";
 import { buildPost } from "./linkedin/posts.js";
 
-export async function prepareLinkedIn({ session, cp, read, card, image, visibility }) {
+export async function prepareLinkedIn({ session, cp, read, card, image, visibility, resume }) {
   const { personUrn: authorUrn, client } = session;
   let content;
   if (cp.images) {
@@ -13,7 +13,7 @@ export async function prepareLinkedIn({ session, cp, read, card, image, visibili
     content = images.length === 1 ? { media: images[0] } : { multiImage: { images } };
   } else if (cp.video) {
     const [asset] = cp.assets;
-    const id = await client.uploadVideo(authorUrn, await read(asset), {
+    const id = await client.uploadVideo(authorUrn, resume ? undefined : await read(asset), resume ? { resume } : {
       lang: cp.lang,
       captions: asset.captions && await read(asset.captions),
       thumbnail: asset.thumbnail && await read(asset.thumbnail),
@@ -24,7 +24,7 @@ export async function prepareLinkedIn({ session, cp, read, card, image, visibili
   return buildPost({ authorUrn, text: cp.text, link: cp.link, ...card, thumbnail, visibility, content });
 }
 
-export async function prepareBluesky({ session: { client }, cp, read, card, image, now }) {
+export async function prepareBluesky({ session: { client }, cp, read, card, image, now, resume }) {
   let embed;
   if (cp.images) {
     const images = [];
@@ -35,7 +35,7 @@ export async function prepareBluesky({ session: { client }, cp, read, card, imag
     embed = { $type: "app.bsky.embed.images", images };
   } else if (cp.video) {
     const [asset] = cp.assets;
-    const video = await client.uploadVideo(await read(asset));
+    const video = await client.uploadVideo(resume ? undefined : await read(asset), resume);
     embed = { $type: "app.bsky.embed.video", video, alt: asset.alt, aspectRatio: asset.aspectRatio };
     if (asset.captions) {
       const file = await client.uploadBlob(await read(asset.captions), "text/vtt");

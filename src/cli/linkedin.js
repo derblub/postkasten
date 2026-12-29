@@ -1,3 +1,4 @@
+import { verifyInteractiveAccount } from "../accounts.js";
 import { execFile } from "node:child_process";
 import { authorizationUrl, exchangeCode, randomState, waitForCode, DEFAULT_REDIRECT } from "../linkedin/auth.js";
 import { createLinkedIn, postUrl } from "../linkedin/client.js";
@@ -13,9 +14,10 @@ export const usage = [
 
 export async function run(args) {
   const sub = args.positionals[1];
-  const { config, creds } = await context();
+  const ctx = await context();
+  const { config, creds } = ctx;
   if (sub === "auth") return auth(args, creds);
-  if (sub === "test-post") return testPost(args, config, creds);
+  if (sub === "test-post") return testPost(args, ctx);
   if (sub === "delete") return del(args, config, creds);
   throw new Error(usage);
 }
@@ -39,9 +41,11 @@ async function auth(args, creds) {
   log(`\nPut a reminder in your calendar for ${expires}.`);
 }
 
-async function testPost(args, config, creds) {
+async function testPost(args, ctx) {
+  const { config, creds } = ctx;
   const li = createLinkedIn({ token: creds.linkedin.token, version: linkedinVersion(creds, config) });
   const { personUrn } = await li.userinfo();
+  await verifyInteractiveAccount(ctx, "linkedin", { personUrn });
   const text = args.values.text ?? "postkasten test: #Hashtag stays, (parentheses) and a_b_c and 100% stay literal. Delete me.";
   const body = buildPost({ authorUrn: personUrn, text, visibility: "CONNECTIONS" });
   const urn = await li.createPost(body);

@@ -2,7 +2,8 @@ import { awaitVideo } from "../processing.js";
 
 const VIDEO = "https://video.bsky.app/xrpc/app.bsky.video.";
 
-export async function uploadVideo(fetch, xrpc, session, service, bytes) {
+export async function uploadVideo(fetch, xrpc, session, service, bytes, resume) {
+  if (resume) return pollVideo(fetch, session, { jobId: resume });
   const pds = session.didDoc?.service?.find(s => s.type === "AtprotoPersonalDataServer")?.serviceEndpoint ?? service;
   const { token } = await xrpc("GET", "com.atproto.server.getServiceAuth", {
     params: {
@@ -18,8 +19,13 @@ export async function uploadVideo(fetch, xrpc, session, service, bytes) {
     headers: { authorization: "Bearer " + token, "content-type": "video/mp4" },
   });
   const data = await res.json().catch(() => ({}));
-  let job = data.jobStatus ?? data;
+  const job = data.jobStatus ?? data;
   if (!res.ok && job.error !== "already_exists") throw new Error("Bluesky video upload failed (" + res.status + ")");
+  return pollVideo(fetch, session, job);
+}
+
+function pollVideo(fetch, session, job) {
+  const id = job.jobId;
   return awaitVideo(async signal => {
     if (job.did && job.did !== session.did) throw new Error("unexpected Bluesky video owner");
     if (job.jobId && job.state !== "JOB_STATE_FAILED" && (!job.blob || (job.state && job.state !== "JOB_STATE_COMPLETED"))) {
@@ -29,11 +35,11 @@ export async function uploadVideo(fetch, xrpc, session, service, bytes) {
       if (!poll.ok) throw new Error("Bluesky video status failed (" + poll.status + ")");
       job = (await poll.json()).jobStatus;
     }
-    if (!job || job.state === "JOB_STATE_FAILED" || (!job.blob && !job.jobId) || (job.did && job.did !== session.did)) {
+    if (!job || (job.jobId && job.jobId !== id) || job.state === "JOB_STATE_FAILED" || (!job.blob && !job.jobId) || (job.did && job.did !== session.did)) {
       throw new Error("Bluesky video processing failed");
     }
     if (job.state && job.state !== "JOB_STATE_COMPLETED") return;
     if (!job.blob?.ref || job.blob.mimeType !== "video/mp4") throw new Error("missing Bluesky video blob");
     return job.blob;
-  });
+  }, undefined, id);
 }

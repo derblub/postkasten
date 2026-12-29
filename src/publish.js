@@ -1,4 +1,6 @@
-import { createHash } from "node:crypto";
+import { VideoPending } from "./processing.js";
+import { checkAccount } from "./accounts.js";
+import { createHash, randomUUID } from "node:crypto";
 import { sessionX } from "./x/auth.js";
 import { gitStore } from "./x/store.js";
 import { createX, XWait } from "./x/client.js";
@@ -11,7 +13,7 @@ import { createBluesky, postUrl as blueskyUrl } from "./bluesky/client.js";
 import { prepareBluesky, prepareLinkedIn } from "./prepare.js";
 import { fetchImage, fetchOg } from "./og.js";
 import { parseState, resolveStatus, serializeEntry, MAX_FAILURES } from "./state.js";
-import { linkedinVersion, loadConfig } from "./config.js";
+import { linkedinVersion, reloadConfig } from "./config.js";
 import { formatLocal, isDue, overdueHours } from "./schedule.js";
 import { validate, readOptional } from "./validate.js";
 
@@ -34,8 +36,30 @@ import { validate, readOptional } from "./validate.js";
  * @param {boolean} o.dryRun
  * @param {Function} o.log
  */
-export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: apiFetch, fetchResource, dryRun = false, log = () => {}, visibility = "PUBLIC", store = gitStore }) {
+export async function publish({ cwd, config, creds, nowMs, git, notify: send, fetch: apiFetch, fetchResource, dryRun = false, log = () => {}, visibility = "PUBLIC", store = gitStore }) {
   const summary = { published: [], failed: [], skipped: [], blocked: [], givenUp: [], invalid: [], invalidDue: [], disabled: [], candidates: 0 };
+  // Delivery errors affect the command result, never the state of a post.
+  const notify = async message => {
+    try {
+      if (await send(message) === false && creds.ntfyTopic) summary.notificationFailed = true;
+    } catch {
+      log("notification delivery failed");
+      summary.notificationFailed = true;
+    }
+  };
+  const initial = config;
+  function checkNotifications(settings) {
+    if (settings.notificationsRequired && !creds.ntfyTopic && !summary.notificationFailed) {
+      log("NTFY_TOPIC is required by notificationsRequired");
+      summary.notificationFailed = true;
+    }
+  }
+  checkNotifications(initial);
+  async function refreshConfig() {
+    const fresh = await reloadConfig(cwd, initial);
+    checkNotifications(fresh);
+    return fresh;
+  }
   const enabled = new Set(config.channels);
   const statePath = join(cwd, config.stateFile);
   const clock = () => dryRun ? nowMs : Date.now();
@@ -43,12 +67,17 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
 
   // A concurrent edit can disable the channel, change the destination, or
   // lower a limit. Never continue under a stale policy after a Git sync.
-  async function checkPolicy() {
-    if (!enabled.has("x") || dryRun) return;
-    const fresh = await loadConfig(cwd);
-    if (!fresh.channels.includes("x") || fresh.timezone !== config.timezone ||
-        JSON.stringify(fresh.xAccounts) !== JSON.stringify(config.xAccounts)) {
-      throw new XWait("X policy changed during sync");
+  async function checkPolicy(channel) {
+    if (dryRun) return;
+    const fresh = await refreshConfig();
+    const keys = ["branch", "stateFile", "postsDir", "rulesFile", "timezone", "dueWindowHours"];
+    if (channel === "x") keys.push("xAccounts");
+    if (channel === "bluesky") keys.push("bskyService");
+    if (channel === "linkedin") keys.push("linkedinVersion");
+    if (!fresh.channels.includes(channel) ||
+        fresh.expectedAccounts?.[channel] !== config.expectedAccounts?.[channel] ||
+        keys.some(key => JSON.stringify(fresh[key]) !== JSON.stringify(config[key]))) {
+      throw new XWait(channel + " policy changed during sync");
     }
   }
 
@@ -91,6 +120,16 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
   if (pass.candidates.length || pass.blocked.length || pass.invalidDue.length) {
     try {
       await git.preflight();
+      if (!dryRun) {
+        const fresh = await refreshConfig();
+        // The Git client and state path are already bound to this run.
+        if (fresh.branch !== config.branch || fresh.stateFile !== config.stateFile) {
+          throw new Error("branch or stateFile changed during sync, restart publish");
+        }
+        config = fresh;
+        // A sync may narrow this run, never opt it into another channel.
+        for (const channel of enabled) if (!fresh.channels.includes(channel)) enabled.delete(channel);
+      }
     } catch (err) {
       log(err.message);
       await notify({ title: "postkasten: git preflight failed", priority: "high", tags: ["rotating_light"], message: err.message });
@@ -99,7 +138,6 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
     pass = await collect();
   }
   const { state, candidates } = pass;
-
   for (const { file, errors } of pass.invalid) {
     summary.invalid.push(file);
     log(`skipping ${file}: ${errors.join("; ")}`);
@@ -140,7 +178,7 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
   // `recheck` runs on origin's tree before the line is appended again after a
   // rejected push, and throws when the line no longer applies.
   let treeChanged = false;
-  const record = async (entry, recheck) => {
+  const appendEvent = async (entry, recheck) => {
     const line = { ...entry, ts: new Date().toISOString() };
     state.push(line);
     if (dryRun) {
@@ -151,7 +189,25 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
     await append();
     await git.commitAndPush([config.stateFile], `${entry.status}: ${entry.channel} ${entry.file}`, async () => {
       treeChanged = true;
+      // Results and already accepted events also see the synced requirement.
+      await refreshConfig();
+      const latest = parseState(await readOptional(statePath));
+      const sameKey = e => e.file === line.file && e.channel === line.channel;
+      const remote = latest.filter(sameKey);
+      // A successful push can lose its acknowledgement. Never replay its
+      // result over a later attempt, or dispatch on an ambiguous intent.
+      if (remote.some(e => e.attemptId === line.attemptId && e.status === line.status && e.id === line.id)) {
+        if (line.status === "intent") throw new Error("intent already on origin, check before resolving");
+        // A checkpoint can be followed by another publisher's intent.
+        // Resume from the synced log on the next run instead of proceeding.
+        if (line.status === "processing") throw new XWait("processing already on origin");
+        return false;
+      }
       await recheck?.();
+      const before = state.slice(0, -1).filter(sameKey);
+      if (JSON.stringify(remote) !== JSON.stringify(before)) {
+        throw new Error(`${line.file} ${line.channel} history changed on origin`);
+      }
       await append();
     });
   };
@@ -159,13 +215,13 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
   // Another run (or an edit) pushed while we prepared: post only if the
   // (file, channel) is still pending and the post is unchanged on origin.
   const stillPending = (post, channel) => async () => {
+    await checkPolicy(channel);
     const { problems, posts } = await validate({ cwd, config, online: false });
     const fresh = posts.find((p) => p.file === post.file);
     const unchanged = fresh && fresh.at === post.at && JSON.stringify(fresh.channels[channel]) === JSON.stringify(post.channels[channel])
       && !problems.some((p) => p.file === post.file && p.level === "error");
     if (!unchanged && channel === "x") throw new XWait("post changed on origin");
     if (!unchanged) throw new Error(`${post.file} changed on origin during the run`);
-    if (channel === "x") await checkPolicy();
     const latest = parseState(await readOptional(statePath));
     const { status } = resolveStatus(latest, post.file, channel, post.at);
     if (channel === "x" && !reservation(fresh.channels.x, config, latest, clock())) {
@@ -192,12 +248,24 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
 
   for (const { post, channel, failures } of candidates) {
     try {
+      if (channel === "bluesky" && initial.bskyService !== config.bskyService) {
+        throw new XWait("Bluesky service changed during sync");
+      }
       if (channel === "x") {
         if (config.xError) {
           summary.invalidDue.push(post.file);
           continue;
         }
-        await checkPolicy();
+        const account = post.channels.x.account;
+        const before = initial.xAccounts?.[account];
+        const current = config.xAccounts[account];
+        if (before?.userId !== current.userId) {
+          throw new XWait("X account changed during sync");
+        }
+        if (current.daily > before.daily || current.links > before.links) {
+          throw new XWait("X limit increased during sync");
+        }
+        await checkPolicy(channel);
       }
       if (treeChanged) {
         await stillPending(post, channel)();
@@ -216,9 +284,20 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
     const label = `${post.file} (${channel}${account}, ${formatLocal(post.atMs, config.timezone)})`;
     const resolveHint = `postkasten resolve ${post.file} ${channel}`;
 
+    // Preparation events precede the intent. Give them the same identity
+    // without writing an intent until creation is actually possible.
+    const attemptId = randomUUID();
+    const record = (event, recheck) => appendEvent({ ...event, attemptId }, recheck);
     const hours = overdueHours(post.atMs, nowMs);
     if (hours > config.dueWindowHours) {
-      await record({ file: post.file, channel, status: "skipped", at: post.at, reason: `overdue ${hours.toFixed(1)}h` });
+      try {
+        await record({ file: post.file, channel, status: "skipped", at: post.at, reason: `overdue ${hours.toFixed(1)}h` },
+          stillPending(post, channel));
+      } catch (error) {
+        if (!(error instanceof XWait)) throw error;
+        wait(post, channel, error.message);
+        continue;
+      }
       summary.skipped.push({ file: post.file, channel });
       log(`skipped ${label}: overdue ${hours.toFixed(1)} h`);
       await notify({ title: "postkasten: post skipped", priority: "default", tags: ["hourglass"], message: `${label} was ${hours.toFixed(1)} h overdue and was not posted. Re-date it to post it.` });
@@ -252,7 +331,7 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
     }
 
     // Everything that cannot create a post happens before the intent.
-    let card, image, session, body, dup;
+    let card, image, session, body, dup, videoKey, resume;
     try {
       if (channel === "x") {
         const { text } = analyzeX(cp);
@@ -282,12 +361,35 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
             const checkpoint = (id, seconds) => record({
               file: post.file, channel, at: post.at, userId: slot.userId, status: "processing", oid: asset.oid, id,
               expires: Number.isSafeInteger(seconds) ? clock() + seconds * 1000 : null,
-            }, stillPending(post, channel));
+            }, stillPending(post, channel)).catch(error => {
+              // A state conflict must never become an upload failure on the new tree.
+              if (error instanceof XWait) throw error;
+              throw new CheckpointError(error.message, { cause: error });
+            });
             media_ids.push(await session.client.upload(asset, await mediaBytes(cwd, post.file, asset), { resume, checkpoint }));
           }
           body.media = { media_ids };
         }
       } else {
+        const login = async () => channel === "bluesky"
+          ? await once("bluesky", () => loginBluesky(creds, config, apiFetch))
+          : await once("linkedin", () => loginLinkedIn(creds, config, apiFetch));
+        if (!dryRun && (initial.expectedAccounts?.[channel] || config.expectedAccounts?.[channel])) {
+          try {
+            session = await login();
+            // A sync cannot silently remove a caller's account restriction.
+            checkAccount(initial, channel, session);
+            checkAccount(config, channel, session);
+          } catch (error) {
+            const message = `${channel} account verification failed: ${error.message}`;
+            summary.failed.push({ file: post.file, channel, error: message });
+            wait(post, channel, message);
+            await once("notify/" + channel, () => notify({
+              title: "postkasten: account verification failed", priority: "high", message,
+            }));
+            continue;
+          }
+        }
         if (cp.link && dryRun && !fetchResource) {
           card = { title: cp.title ?? cp.link, description: cp.description ?? "" };
           log("[dry run] offline card placeholder for " + cp.link);
@@ -301,11 +403,19 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
           card = { title: mediaLabel(cp) };
           if (dryRun) log("[dry run] " + card.title);
         }
-        session = channel === "bluesky"
-          ? await once("bluesky", () => loginBluesky(creds, config, apiFetch))
-          : await once("linkedin", () => loginLinkedIn(creds, config, apiFetch));
+        session ??= await login();
         const read = asset => mediaBytes(cwd, post.file, asset);
-        const options = { session, cp, read, card, image, visibility, now };
+        if (cp.video && !dryRun) {
+          const [asset] = cp.assets;
+          // Include everything baked into the upload, but keep the account out of the log.
+          videoKey = createHash("sha256").update(JSON.stringify([
+            session.personUrn ?? session.did, channel === "bluesky" ? config.bskyService : null,
+            asset.oid, asset.captions?.oid, asset.thumbnail?.oid, cp.lang,
+          ])).digest("hex");
+          const latest = state.findLast(e => e.channel === channel && e.file === post.file && e.at === post.at);
+          if (latest?.status === "processing" && latest.videoKey === videoKey) resume = latest.id;
+        }
+        const options = { session, cp, read, card, image, visibility, now, resume };
         if (channel === "bluesky") ({ body, dup } = await prepareBluesky(options));
         else body = await prepareLinkedIn(options);
       }
@@ -314,6 +424,21 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
         wait(post, channel, err.message);
         continue;
       }
+      if (err instanceof VideoPending && err.id && videoKey) {
+        if (!resume) {
+          try {
+            await record({ file: post.file, channel, at: post.at, status: "processing", videoKey, id: err.id },
+              stillPending(post, channel));
+          } catch (error) {
+            if (!(error instanceof XWait)) throw error;
+            wait(post, channel, error.message);
+            continue;
+          }
+        }
+        wait(post, channel, "video processing");
+        continue;
+      }
+      if (err instanceof CheckpointError) throw err;
       // A failed upload must never close another publisher's open intent.
       try { await fail(err, stillPending(post, channel)); }
       catch (error) {
@@ -324,6 +449,7 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
     }
 
     try {
+      await checkPolicy(channel);
       if (slot && slot.day !== localDay(clock(), config.timezone)) throw new XWait("day changed during upload");
       await record({ file: post.file, channel, status: "intent", at: post.at, ...slot }, stillPending(post, channel));
     } catch (err) {
@@ -395,6 +521,8 @@ export async function publish({ cwd, config, creds, nowMs, git, notify, fetch: a
   return summary;
 }
 
+class CheckpointError extends Error {}
+
 /** An HTTP answer that proves nothing was created (4xx except timeout and rate limit). */
 function isRejection(err) {
   const s = err?.status;
@@ -409,6 +537,6 @@ async function loginLinkedIn(creds, config, apiFetch) {
 
 async function loginBluesky(creds, config, apiFetch) {
   const client = createBluesky({ fetch: apiFetch, service: config.bskyService });
-  const { handle } = await client.login(creds.bluesky.handle, creds.bluesky.appPassword);
-  return { client, handle };
+  const { handle, did } = await client.login(creds.bluesky.handle, creds.bluesky.appPassword);
+  return { client, handle, did };
 }

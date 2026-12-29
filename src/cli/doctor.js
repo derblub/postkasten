@@ -1,10 +1,11 @@
+import { checkAccount } from "../accounts.js";
 import { sessionX } from "../x/auth.js";
 import { gitStore } from "../x/store.js";
 import { join } from "node:path";
-import { introspectToken } from "../linkedin/client.js";
+import { createLinkedIn, introspectToken } from "../linkedin/client.js";
 import { createBluesky } from "../bluesky/client.js";
 import { parseState, openIntents } from "../state.js";
-import { readOptional } from "../validate.js";
+import { readOptional, validate } from "../validate.js";
 import { linkedinVersion } from "../config.js";
 import { context, log, out } from "./context.js";
 
@@ -27,6 +28,7 @@ export async function run(_args, getContext = context, fetch = globalThis.fetch,
   const { cwd, config, creds, notify } = await getContext();
   const findings = [];
   const problems = [];
+  let deliveryFailed = false;
 
   const enabled = new Set(config.channels);
 
@@ -36,7 +38,7 @@ export async function run(_args, getContext = context, fetch = globalThis.fetch,
   else if (!creds.linkedin.clientId || !creds.linkedin.clientSecret) findings.push("LinkedIn token set; expiry unknown without LINKEDIN_CLIENT_ID/SECRET");
   else {
     try {
-      const info = await introspectToken({ clientId: creds.linkedin.clientId, clientSecret: creds.linkedin.clientSecret, token: creds.linkedin.token });
+      const info = await introspectToken({ fetch, clientId: creds.linkedin.clientId, clientSecret: creds.linkedin.clientSecret, token: creds.linkedin.token });
       if (!info.active) problems.push("LinkedIn token is no longer active. Run: postkasten linkedin auth");
       else {
         const days = (info.expires_at * 1000 - Date.now()) / 86_400_000;
@@ -44,12 +46,13 @@ export async function run(_args, getContext = context, fetch = globalThis.fetch,
         findings.push(`LinkedIn token valid until ${when} (${days.toFixed(1)} days)`);
         const warning = expiryWarning(days);
         if (warning) {
-          await notify({
+          const delivered = await notify({
             title: `LinkedIn token expires in ${warning.days} day(s)`,
             priority: warning.priority,
             tags: ["key"],
             message: `Valid until ${when}. Renew: postkasten linkedin auth, then update LINKEDIN_ACCESS_TOKEN in CI.`,
           });
+          if (delivered === false && creds.ntfyTopic) deliveryFailed = true;
         }
       }
     } catch (err) {
@@ -70,12 +73,21 @@ export async function run(_args, getContext = context, fetch = globalThis.fetch,
   else if (ageMonths >= 10) problems.push(`LinkedIn-Version ${v} is ${ageMonths} months old; versions are sunset after about a year. Bump linkedinVersion.`);
   else findings.push(`LinkedIn-Version ${v} (${ageMonths} months old)`);
 
+  if (enabled.has("linkedin") && creds.linkedin.token && !versionError) {
+    try {
+      const client = createLinkedIn({ fetch, token: creds.linkedin.token, version: v });
+      findings.push(checkAccount(config, "linkedin", await client.userinfo()));
+    } catch (err) {
+      problems.push("LinkedIn: " + err.message);
+    }
+  }
+
   // Bluesky
   if (!enabled.has("bluesky")) findings.push("Bluesky channel disabled in config, not checked");
   else try {
-    const bsky = createBluesky({ service: config.bskyService });
-    const { handle } = await bsky.login(creds.bluesky.handle, creds.bluesky.appPassword);
-    findings.push(`Bluesky login ok as ${handle}`);
+    const bsky = createBluesky({ fetch, service: config.bskyService });
+    const identity = await bsky.login(creds.bluesky.handle, creds.bluesky.appPassword);
+    findings.push(checkAccount(config, "bluesky", identity));
   } catch (err) {
     problems.push(`Bluesky: ${err.message}`);
   }
@@ -96,16 +108,29 @@ export async function run(_args, getContext = context, fetch = globalThis.fetch,
     }
   }
 
+  const queue = await validate({ cwd, config, online: false });
+  for (const problem of queue.problems) {
+    if (problem.level === "error" && problem.file !== "postkasten.config.json") {
+      problems.push(problem.file + ": " + problem.message);
+    }
+  }
+
   // Open intents
   const intents = openIntents(parseState(await readOptional(join(cwd, config.stateFile))));
   for (const i of intents) problems.push(`open intent: ${i.file} ${i.channel} since ${i.ts}`);
 
-  if (!creds.ntfyTopic) findings.push("NTFY_TOPIC not set: no notifications");
+  if (!creds.ntfyTopic) {
+    if (config.notificationsRequired) problems.push("NTFY_TOPIC is required by notificationsRequired");
+    else findings.push("NTFY_TOPIC not set: no notifications");
+  }
 
   for (const f of findings) out(`✓ ${f}`);
   for (const p of problems) out(`✗ ${p}`);
   if (problems.length) {
     await notify({ title: "postkasten doctor", priority: "high", tags: ["stethoscope"], message: problems.join("\n") });
+    process.exitCode = 1;
+  } else if (deliveryFailed) {
+    log("notification delivery failed");
     process.exitCode = 1;
   } else log("all good");
 }

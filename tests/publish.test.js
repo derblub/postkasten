@@ -1,3 +1,4 @@
+import { exitCode } from "../src/cli/publish.js";
 import { existsSync } from "node:fs";
 import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -14,7 +15,7 @@ const AT = "2026-09-29T08:30:00+02:00";
 const DUE = Date.parse("2026-09-29T06:31:00Z");
 const env = { LINKEDIN_ACCESS_TOKEN: "t", BLUESKY_HANDLE: "h.example", BLUESKY_APP_PASSWORD: "p" };
 
-async function run(dir, { nowMs = DUE, apiFetch, git = createNullGit(), notifications = [], creds = env, fetchResource = resourceFetch } = {}) {
+async function run(dir, { nowMs = DUE, apiFetch, git = createNullGit(), notifications = [], notify, creds = env, fetchResource = resourceFetch } = {}) {
   const recorder = createRecordingFetch();
   const summary = await publish({
     cwd: dir,
@@ -22,7 +23,7 @@ async function run(dir, { nowMs = DUE, apiFetch, git = createNullGit(), notifica
     creds: credentials(creds),
     nowMs,
     git,
-    notify: async (n) => { notifications.push(n); },
+    notify: notify ?? (async (n) => { notifications.push(n); }),
     fetch: apiFetch ?? recorder.fetch,
     fetchResource,
     log: () => {},
@@ -385,4 +386,196 @@ describe("publish with real git", () => {
     const dir = clone("runner");
     await expect(createGit({ cwd: dir, user }).preflight()).rejects.toThrow(/push options/);
   });
+});
+
+it("reports unexpected identities before fetching cards, uploading or recording attempts", async () => {
+  const dir = await tempRepo();
+  const expectedAccounts = { linkedin: "urn:li:person:other", bluesky: "h.example" };
+  await writeFile(join(dir, "postkasten.config.json"), JSON.stringify({ expectedAccounts }));
+  const resources = countingResources();
+  const { summary, notifications, requests } = await run(dir, { fetchResource: resources.fetch });
+  expect(summary.failed).toHaveLength(2);
+  expect(notifications.map(n => n.message)).toEqual([
+    expect.stringContaining("expectedAccounts.linkedin mismatch"), expect.stringContaining("expectedAccounts.bluesky mismatch"),
+  ]);
+  expect(requests).toHaveLength(2);
+  expect(resources.calls).toEqual([]);
+  expect(await readState(dir)).toEqual([]);
+});
+
+it.each(["did:plc:dryrun", "DryRun.invalid"])("accepts a verified author and Bluesky %s", async bluesky => {
+  const dir = await tempRepo();
+  const expectedAccounts = { linkedin: "urn:li:person:DRYRUN", bluesky };
+  await writeFile(join(dir, "postkasten.config.json"), JSON.stringify({ expectedAccounts }));
+  expect((await run(dir)).summary.published).toHaveLength(2);
+});
+
+it("uses the synced channels and expected accounts before preparation", async () => {
+  const dir = await tempRepo();
+  const git = { ...createNullGit(), preflight: () => writeFile(join(dir, "postkasten.config.json"),
+    JSON.stringify({ channels: ["bluesky"], expectedAccounts: { bluesky: "other.example" } })) };
+  const { summary, requests } = await run(dir, { git });
+  expect(summary.disabled).toEqual([{ file: FILE, channel: "linkedin" }]);
+  expect(summary.failed[0].error).toContain("expectedAccounts.bluesky");
+  expect(requests).toHaveLength(1);
+  expect(await readState(dir)).toEqual([]);
+});
+
+it("keeps the original account restriction and never logs in at a changed service", async () => {
+  const dir = await tempRepo();
+  const path = join(dir, "postkasten.config.json");
+  await writeFile(path, JSON.stringify({ expectedAccounts: { linkedin: "urn:li:person:other" } }));
+  const git = { ...createNullGit(), preflight: () => writeFile(path, '{"bskyService":"https://other.invalid"}') };
+  const { summary, requests } = await run(dir, { git });
+  expect(summary.failed[0].error).toContain("expectedAccounts.linkedin mismatch");
+  expect(summary.waiting.map(w => w.channel)).toEqual(["linkedin", "bluesky"]);
+  expect(requests.map(r => r.url)).toEqual(["https://api.linkedin.com/v2/userinfo"]);
+  expect(await readState(dir)).toEqual([]);
+});
+
+it("applies a shorter due window after preflight", async () => {
+  const dir = await tempRepo();
+  const git = { ...createNullGit(), preflight: () => writeFile(join(dir, "postkasten.config.json"), '{"dueWindowHours":1}') };
+  const { summary, requests } = await run(dir, { git, nowMs: DUE + 3600000 });
+  expect(summary.skipped).toHaveLength(2);
+  expect(requests).toEqual([]);
+});
+
+it("rechecks both channels on a rejected intent push", async () => {
+  const dir = await tempRepo();
+  const git = { ...createNullGit(), commitAndPush: async (_, __, reapply) => {
+    await writeState(dir, []);
+    await writeFile(join(dir, "postkasten.config.json"), '{"channels":[]}');
+    await reapply();
+  } };
+  const { summary, requests } = await run(dir, { git });
+  expect(summary.waiting).toHaveLength(2);
+  expect(await readState(dir)).toEqual([]);
+  expect(requests.some(r => /\/posts$|createRecord/.test(r.url))).toBe(false);
+});
+
+it.each(["rejected", "offline"])("fails the command on %s notifications without retrying published posts", async mode => {
+  const dir = await tempRepo();
+  const options = { creds: { ...env, NTFY_TOPIC: "example" }, notify: async () => {
+    if (mode === "offline") throw new Error("offline");
+    return false;
+  } };
+  const { summary, requests } = await run(dir, options);
+  expect(exitCode(summary)).toBe(1);
+  expect(summary.failed).toEqual([]);
+  expect(summary.published).toHaveLength(2);
+  expect(requests.filter(r => /\/posts$|createRecord/.test(r.url))).toHaveLength(2);
+  const again = await run(dir, options);
+  expect(again.requests).toEqual([]);
+  expect(exitCode(again.summary)).toBe(0);
+});
+
+it("checks notification requirements on the synced tree", async () => {
+  const dir = await tempRepo();
+  const git = { ...createNullGit(), preflight: () => writeFile(join(dir, "postkasten.config.json"),
+    '{"channels":[],"notificationsRequired":true}') };
+  expect(exitCode((await run(dir, { git })).summary)).toBe(1);
+});
+
+it("does not replay a failed result over a newer uncertain attempt after a lost push reply", async () => {
+  const dir = await tempRepo();
+  await writeFile(join(dir, "postkasten.config.json"), '{"channels":["linkedin"]}');
+  let creates = 0;
+  const uncertain = fakeApi(url => {
+    if (url.endsWith("/posts")) {
+      creates++;
+      throw new Error("lost create reply");
+    }
+  });
+  const rejected = fakeApi(url => url.endsWith("/posts") ? new Response("", { status: 400 }) : undefined);
+  const git = { ...createNullGit(), commitAndPush: async (_, message, reapply) => {
+    if (!message.startsWith("failed:")) return;
+    await run(dir, { apiFetch: uncertain.fetch });
+    expect(await reapply()).toBe(false);
+  } };
+  await run(dir, { apiFetch: rejected.fetch, git });
+  expect((await run(dir, { apiFetch: uncertain.fetch })).summary.blocked).toHaveLength(1);
+  const state = await readState(dir);
+  expect(state.map(e => e.status)).toEqual(["intent", "failed", "intent"]);
+  expect(state[0].attemptId).toBeTruthy();
+  expect(state[1].attemptId).toBe(state[0].attemptId);
+  expect(state[2].attemptId).not.toBe(state[0].attemptId);
+  expect(creates).toBe(1);
+});
+
+it("refuses a published result when the original intent is no longer open on origin", async () => {
+  const dir = await tempRepo();
+  const git = { ...createNullGit(), commitAndPush: async (_, message, reapply) => {
+    if (!message.startsWith("published:")) return;
+    const [intent] = await readState(dir);
+    await writeState(dir, [intent, { ...intent, status: "resolved" }, { ...intent, attemptId: "later" }]);
+    await reapply();
+  } };
+  await expect(run(dir, { git })).rejects.toThrow(/history changed/);
+  expect(await lines(dir)).toEqual(["linkedin:intent", "linkedin:resolved", "linkedin:intent"]);
+});
+
+it("defers a stale skip when the due window grows during a push conflict", async () => {
+  const dir = await tempRepo();
+  const path = join(dir, "postkasten.config.json");
+  await writeFile(path, '{"channels":["linkedin"],"dueWindowHours":1}');
+  const git = { ...createNullGit(), commitAndPush: async (_, __, reapply) => {
+    await writeState(dir, []);
+    await writeFile(path, '{"channels":["linkedin"],"dueWindowHours":12}');
+    await reapply();
+  } };
+  const nowMs = DUE + 7200000;
+  const first = await run(dir, { nowMs, git });
+  expect(first.summary.skipped).toEqual([]);
+  expect(first.summary.waiting).toHaveLength(1);
+  expect(first.notifications).toEqual([]);
+  expect(await readState(dir)).toEqual([]);
+  expect((await run(dir, { nowMs })).summary.published).toHaveLength(1);
+});
+
+it.each(["copy", "edited"])("honors the caller's shorter due window in a config %s", async mode => {
+  const cwd = await tempRepo();
+  const loaded = await loadConfig(cwd);
+  const config = mode === "copy" ? { ...loaded } : loaded;
+  config.dueWindowHours = 1;
+  const api = createRecordingFetch();
+  const git = { ...createNullGit(), preflight: () => writeFile(join(cwd, "postkasten.config.json"),
+    '{"channels":["linkedin"],"dueWindowHours":24}') };
+  const summary = await publish({ cwd, config, git, nowMs: DUE + 7200000, creds: credentials(env),
+    fetch: api.fetch, fetchResource: resourceFetch, notify: async () => {} });
+  expect(summary.skipped).toHaveLength(1);
+  expect(summary.disabled).toEqual([{ file: FILE, channel: "bluesky" }]);
+  expect(api.requests).toEqual([]);
+});
+
+it.each(["intent", "published"])("checks required notifications again at a rejected %s push", async phase => {
+  const dir = await tempRepo();
+  const path = join(dir, "postkasten.config.json");
+  await writeFile(path, '{"channels":["linkedin"]}');
+  const git = { ...createNullGit(), commitAndPush: async (_, message, reapply) => {
+    if (!message.startsWith(phase + ":")) return;
+    await writeState(dir, (await readState(dir)).slice(0, -1));
+    await writeFile(path, '{"channels":["linkedin"],"notificationsRequired":true}');
+    await reapply();
+  } };
+  const { summary, requests } = await run(dir, { git });
+  expect(summary.notificationFailed).toBe(true);
+  expect(exitCode(summary)).toBe(1);
+  expect(requests.filter(r => r.url.endsWith("/posts"))).toHaveLength(1);
+  expect((await run(dir)).requests).toEqual([]);
+  expect(await lines(dir)).toEqual(["linkedin:intent", "linkedin:published"]);
+});
+
+it.each(["linkedin", "bluesky"])("does not spend attempts when %s identity cannot be verified", async channel => {
+  const dir = await tempRepo();
+  const expectedAccounts = { linkedin: "urn:li:person:DRYRUN", bluesky: "did:plc:dryrun" };
+  await writeFile(join(dir, "postkasten.config.json"), JSON.stringify({ channels: [channel], expectedAccounts }));
+  for (const response of [new Response("", { status: 503 }), Response.json({}), Response.json({ did: "did:plc:dryrun" })]) {
+    const { summary, notifications } = await run(dir, { apiFetch: async () => response });
+    expect(exitCode(summary)).toBe(1);
+    expect(summary.waiting).toHaveLength(1);
+    expect(notifications[0].message).toContain("account verification failed");
+    expect(await readState(dir)).toEqual([]);
+  }
+  expect((await run(dir)).summary.published).toHaveLength(1);
 });

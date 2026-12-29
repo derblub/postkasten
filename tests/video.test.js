@@ -82,3 +82,14 @@ it("scopes the video token to the account PDS and stops on a failed job", async 
   expect(video.headers.authorization).toBe("Bearer service");
   expect(status.headers.authorization).toBeUndefined();
 });
+
+it("rejects a resumed LinkedIn video owned by another member before use", async () => {
+  const calls = [];
+  const fetch = async (url, init) => {
+    calls.push(init.method);
+    return Response.json({ status: "AVAILABLE", owner: "urn:li:person:other" });
+  };
+  const client = createLinkedIn({ fetch, token: "fake", version: "202609" });
+  await expect(client.uploadVideo(owner, undefined, { resume: "urn:li:video:example" })).rejects.toThrow(/owner/);
+  expect(calls).toEqual(["GET"]);
+});

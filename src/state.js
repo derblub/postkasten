@@ -4,7 +4,7 @@
  * has been posted (LinkedIn does not let an app read its own posts back).
  *
  * Statuses:
- *   processing  uploaded media awaiting processing on X
+ *   processing  uploaded media awaiting processing
  *   intent     written and pushed right before a publish attempt
  *   published  the post exists on the platform (id/url when known)
  *   failed     an attempt failed; bound to `at`, three of them give up
@@ -44,15 +44,10 @@ function forKey(entries, file, channel) {
  */
 export function resolveStatus(entries, file, channel, at) {
   const own = forKey(entries, file, channel);
+  const open = openIntents(own).at(-1);
+  if (open) return { status: "blocked", entry: open, failures: 0 };
   const published = own.find((e) => e.status === "published");
   if (published) return { status: "published", entry: published, failures: 0 };
-
-  // An intent is open when no failed/resolved line follows it in the file
-  // (append order, like openIntents; `ts` comes from different clocks).
-  const lastIntent = own.findLastIndex((e) => e.status === "intent");
-  if (lastIntent !== -1 && !own.slice(lastIntent + 1).some((e) => e.status === "failed" || e.status === "resolved")) {
-    return { status: "blocked", entry: own[lastIntent], failures: 0 };
-  }
 
   const failures = own.filter((e) => e.status === "failed" && e.at === at).length;
   if (failures >= MAX_FAILURES) return { status: "given_up", failures };
@@ -70,11 +65,25 @@ export function orphanedEntries(entries, files) {
 }
 
 export function openIntents(entries) {
-  const keys = new Map();
+  const pending = new Map();
+  const legacyResults = new Set();
   for (const e of entries) {
-    const k = `${e.file}\u0000${e.channel}`;
-    if (e.status === "intent") keys.set(k, e);
-    else if (["published", "failed", "resolved"].includes(e.status)) keys.delete(k);
+    const key = JSON.stringify([e.file, e.channel, e.attemptId]);
+    if (e.status === "intent") {
+      if (!pending.has(key)) pending.set(key, []);
+      pending.get(key).push(e);
+    } else if (["published", "failed", "resolved", "resolved_partial"].includes(e.status)) {
+      // Old logs paired results by append order. A replay of the exact
+      // same legacy line cannot settle a later intent.
+      if (e.attemptId === undefined && e.ts) {
+        const line = JSON.stringify(e);
+        if (legacyResults.has(line)) continue;
+        legacyResults.add(line);
+      }
+      const intents = pending.get(key);
+      const last = intents?.at(-1);
+      if (last && (!last.at || !e.at || e.at === last.at)) intents.pop();
+    }
   }
-  return [...keys.values()];
+  return [...pending.values()].flat();
 }

@@ -53,7 +53,7 @@ export function createGit({ cwd, branch = "main", user, log = () => {} }) {
      * is rebased and a conflict throws. The repository is never left mid-rebase.
      * @param {string[]} paths
      * @param {string} message
-     * @param {() => Promise<void>} [reapply]  re-does the change on a fresh tree
+     * @param {() => Promise<void|false>} [reapply] return false if already present on origin
      */
     async commitAndPush(paths, message, reapply) {
       await git("add", "--", ...paths);
@@ -67,7 +67,7 @@ export function createGit({ cwd, branch = "main", user, log = () => {} }) {
         await git("fetch", "origin", branch);
         if (reapply) {
           await git("reset", "-q", "--keep", `origin/${branch}`);
-          await reapply();
+          if (await reapply() === false) return false;
           await git("add", "--", ...paths);
           await git("commit", "-q", "-m", message);
         } else {

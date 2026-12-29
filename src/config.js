@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { checkAccounts } from "./x/policy.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -9,6 +10,7 @@ import { join } from "node:path";
 export const DEFAULT_CONFIG = {
   timezone: "Europe/Vienna",
   dueWindowHours: 12,
+  notificationsRequired: false,
   linkedinVersion: "202609",
   bskyService: "https://bsky.social",
   branch: "main",
@@ -20,19 +22,54 @@ export const DEFAULT_CONFIG = {
   gitUser: { name: "postkasten", email: "postkasten@localhost" },
 };
 
+// Track caller overrides separately from the safety checks on the synced file.
+const loaded = new WeakMap();
+
+export async function reloadConfig(cwd, initial) {
+  const snapshot = loaded.get(initial);
+  const fresh = await readConfig(cwd);
+  const overrides = {};
+  for (const key of Object.keys(initial)) {
+    if (!snapshot || !isDeepStrictEqual(snapshot[key], initial[key])) overrides[key] = initial[key];
+  }
+  // A caller can narrow eligibility, never re-enable a disabled channel or
+  // bypass the destination and allowance checks against the current X policy.
+  return {
+    ...fresh, ...overrides,
+    channels: initial.channels.filter(channel => fresh.channels.includes(channel)),
+    xAccounts: fresh.xAccounts,
+    xError: fresh.xError,
+  };
+}
+
 export async function loadConfig(cwd) {
+  const config = await readConfig(cwd);
+  loaded.set(config, structuredClone(config));
+  return config;
+}
+
+async function readConfig(cwd) {
   let overrides = {};
   try {
     overrides = JSON.parse(await readFile(join(cwd, "postkasten.config.json"), "utf8"));
   } catch (err) {
     if (err.code !== "ENOENT") throw new Error(`postkasten.config.json: ${err.message}`);
   }
-  const config = { ...DEFAULT_CONFIG, ...overrides, gitUser: { ...DEFAULT_CONFIG.gitUser, ...overrides.gitUser } };
+  const config = { ...structuredClone(DEFAULT_CONFIG), ...overrides, gitUser: { ...DEFAULT_CONFIG.gitUser, ...overrides.gitUser } };
   if (!Array.isArray(config.channels) || config.channels.some((c) => !["linkedin", "bluesky", "x"].includes(c))) {
     throw new Error(`channels must be a list of "linkedin", "bluesky" or "x", got ${JSON.stringify(config.channels)}`);
   }
   if (!/^\d{6}$/.test(String(config.linkedinVersion))) {
     throw new Error(`linkedinVersion must be YYYYMM, got ${config.linkedinVersion}`);
+  }
+  if (typeof config.notificationsRequired !== "boolean") {
+    throw new Error("notificationsRequired must be true or false");
+  }
+  const accounts = config.expectedAccounts;
+  if (accounts !== undefined && (!accounts || typeof accounts !== "object" || Array.isArray(accounts) ||
+      Object.entries(accounts).some(([channel, value]) => !["linkedin", "bluesky"].includes(channel) ||
+        typeof value !== "string" || !value.trim() || value !== value.trim()))) {
+    throw new Error("expectedAccounts must map linkedin or bluesky to a non-empty account name");
   }
   if (config.channels.includes("x")) {
     try { checkAccounts(config.xAccounts); }

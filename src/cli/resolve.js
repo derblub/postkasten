@@ -12,17 +12,21 @@ export async function run(args) {
   const { cwd, config } = await context();
   const statePath = join(cwd, config.stateFile);
   const state = parseState(await readOptional(statePath));
-  const open = openIntents(state).find((i) => i.file === file && i.channel === channel);
+  const pending = openIntents(state).filter(i => i.file === file && i.channel === channel);
+  const open = pending.at(-1);
   if (!open) throw new Error(`no open intent for ${file} ${channel}`);
 
   let entry;
   if (args.values.published !== undefined) {
     entry = { file, channel, status: "published", at: open.at, id: args.values.published || null, note: "resolved by hand" };
   } else if (args.values.drop) {
-    entry = { file, channel, status: "resolved", at: open.at, note: "intent dropped by hand; post will be attempted again" };
+    // Older readers treat any "resolved" as permission to retry the whole
+    // file/channel pair. Keep their block until the last intent is closed.
+    const status = pending.length > 1 ? "resolved_partial" : "resolved";
+    entry = { file, channel, status, at: open.at, note: "intent dropped by hand" };
   } else {
     throw new Error("pass --published <id> (it is on the platform) or --drop (it is not)");
   }
-  await appendFile(statePath, serializeEntry({ ...entry, ts: new Date().toISOString() }));
+  await appendFile(statePath, serializeEntry({ ...entry, attemptId: open.attemptId, ts: new Date().toISOString() }));
   log(`wrote ${entry.status} line for ${file} ${channel}; commit and push ${config.stateFile}`);
 }

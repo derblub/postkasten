@@ -11,7 +11,8 @@ function captionForm(bytes, lang) {
   return data;
 }
 
-export async function uploadVideo(request, upload, owner, bytes, { captions, thumbnail, lang = "en" }) {
+export async function uploadVideo(request, upload, owner, bytes, { captions, thumbnail, lang = "en", resume }) {
+  if (resume) return pollVideo(request, resume, owner);
   const { json } = await request("POST", "/rest/videos?action=initializeUpload", {
     body: { initializeUploadRequest: {
       owner, fileSizeBytes: bytes.length, uploadCaptions: !!captions, uploadThumbnail: !!thumbnail,
@@ -38,9 +39,15 @@ export async function uploadVideo(request, upload, owner, bytes, { captions, thu
   await request("POST", "/rest/videos?action=finalizeUpload", {
     body: { finalizeUploadRequest: { video, uploadToken: uploadToken ?? "", uploadedPartIds } },
   });
+  return pollVideo(request, video, owner);
+}
+
+function pollVideo(request, video, owner) {
+  if (!video.startsWith("urn:li:video:")) throw new Error("invalid LinkedIn video ID");
   return awaitVideo(async signal => {
     const { json } = await request("GET", "/rest/videos/" + encodeURIComponent(video), { signal });
+    if (json?.owner !== undefined && json.owner !== owner) throw new Error("unexpected LinkedIn video owner");
     if (json?.status === "AVAILABLE") return video;
     if (!["WAITING_UPLOAD", "PROCESSING"].includes(json?.status)) throw new Error("LinkedIn video processing failed");
-  });
+  }, undefined, video);
 }

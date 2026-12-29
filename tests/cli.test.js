@@ -1,11 +1,14 @@
+import { readState, tempRepo, writeState } from "./helpers.js";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { credentials, linkedinVersion } from "../src/config.js";
 import { createRecordingFetch } from "../src/dryrun.js";
 import { expiryWarning } from "../src/cli/doctor.js";
+import { openIntents, resolveStatus } from "../src/state.js";
 import { imageType } from "../src/cli/bluesky.js";
 
 const BIN = fileURLToPath(new URL("../bin/postkasten.js", import.meta.url));
@@ -96,4 +99,49 @@ describe("examples", () => {
       expect(await readFile(root(f), "utf8")).not.toMatch(/npm ci\b/);
     }
   });
+});
+
+it.each(["doctor", "publish"])("%s checks the whole queue and optional notification requirement", async command => {
+  const cwd = await tempRepo();
+  const args = command === "doctor" ? [BIN, command] : [BIN, command, "--dry-run", "--now", "2020-01-01"];
+  const run = () => promisify(execFile)(process.execPath, args, { cwd, env: {} });
+  const config = join(cwd, "postkasten.config.json");
+  await writeFile(config, '{"channels":[],"notificationsRequired":true}');
+  await expect(run()).rejects.toMatchObject({ code: 1 });
+  await writeFile(config, '{"channels":[]}');
+  await run();
+  await writeFile(join(cwd, "posts/broken.md"), "missing front matter");
+  await expect(run()).rejects.toMatchObject({ code: 1 });
+});
+
+it("packs the CLI, its command modules and the library entry point offline", async () => {
+  const { stdout } = await promisify(execFile)("npm", ["pack", "--dry-run", "--json", "--offline", "--ignore-scripts"], {
+    cwd: root("."),
+  });
+  const [pkg] = JSON.parse(stdout);
+  expect(pkg.files.map(f => f.path)).toEqual(expect.arrayContaining([
+    "bin/postkasten.js", "src/index.js", "src/cli/doctor.js", "src/cli/publish.js", "src/accounts.js", "docs/ci.md",
+  ]));
+});
+
+it.each(["--drop", "--published"])("resolves two legacy intents one at a time with %s", async action => {
+  const cwd = await tempRepo();
+  const file = "posts/2026-09-29-example.md";
+  const channel = "linkedin";
+  const at = "2026-09-29T08:30:00+02:00";
+  const later = "2026-09-29T09:30:00+02:00";
+  const intent = { file, channel, at, status: "intent" };
+  await writeState(cwd, [intent, { ...intent, at: later }]);
+  const resolve = (...args) => promisify(execFile)(process.execPath, [BIN, "resolve", file, channel, ...args], { cwd, env: {} });
+  await resolve(...(action === "--drop" ? [action] : [action, "example"]));
+  const partial = await readState(cwd);
+  expect(partial.at(-1).at).toBe(later);
+  expect(openIntents(partial)).toEqual([intent]);
+  expect(resolveStatus(partial, file, channel, at).status).toBe("blocked");
+  // A legacy reader retries after any failed/resolved line past the last intent.
+  expect(partial.at(-1).status).toBe(action === "--drop" ? "resolved_partial" : "published");
+  await resolve("--drop");
+  const final = await readState(cwd);
+  expect(openIntents(final)).toEqual([]);
+  expect(resolveStatus(final, file, channel, at).status).toBe(action === "--drop" ? "pending" : "published");
 });
