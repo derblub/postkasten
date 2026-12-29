@@ -57,7 +57,7 @@ with the variables in the environment or a `.env` sourced before the command.
    - If the `intent` line cannot be pushed, or another run pushed a line for the same (file, channel) or changed the post in the meantime, the run stops before posting. If the `published` line cannot be pushed after the post went out, the run stops with a "state lost" notification that carries the post's id/URL and the exact `postkasten resolve … --published <id>` command; nothing is recorded as failed.
 8. Exit code 1 for failures, blocked posts, invalid queue files or notification errors.
 
-Library callers can pass the result of `loadConfig(cwd)` to `publish` to refresh file settings after Git synchronization. Top-level settings changed by the caller take precedence. A separately constructed object, including a spread copy, supplies the complete configuration for the run.
+Library callers can pass the result of `loadConfig(cwd)` to `publish` to refresh file settings after Git synchronization. Top-level settings changed by the caller take precedence. A separately constructed object, including a spread copy, supplies the caller settings. In all cases a channel must also be enabled in the synced file. X destinations and allowances are always checked against that file.
 
 New log entries carry an `attemptId` linking preparation, intent and outcome. An outcome only closes its own intent. Older entries without this field still pair by append order. Use the current `resolve` command to preserve the association.
 

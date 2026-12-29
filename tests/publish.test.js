@@ -543,7 +543,8 @@ it.each(["copy", "edited"])("honors the caller's shorter due window in a config 
     '{"channels":["linkedin"],"dueWindowHours":24}') };
   const summary = await publish({ cwd, config, git, nowMs: DUE + 7200000, creds: credentials(env),
     fetch: api.fetch, fetchResource: resourceFetch, notify: async () => {} });
-  expect(summary.skipped).toHaveLength(mode === "copy" ? 2 : 1);
+  expect(summary.skipped).toHaveLength(1);
+  expect(summary.disabled).toEqual([{ file: FILE, channel: "bluesky" }]);
   expect(api.requests).toEqual([]);
 });
 

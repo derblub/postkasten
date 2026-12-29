@@ -415,3 +415,19 @@ it.each(["daily", "links"])("waits for the next run after increasing the X %s al
   expect(api).not.toHaveBeenCalled();
   expect(await readState(cwd)).toEqual([]);
 });
+
+it.each([
+  ["disabled", { channels: [] }],
+  ["redirected", { channels: ["x"], xAccounts: { abc: accounts.other } }],
+  ["lowered", { channels: ["x"], xAccounts: { abc: { ...abc, daily: 0, links: 0 } } }],
+  ["raised", { channels: ["x"], xAccounts: { abc: { ...abc, daily: 3 } } }],
+])("checks a %s X policy even with a copied config", async (_, next) => {
+  await setup();
+  const api = vi.fn();
+  const git = { ...createNullGit(), preflight: () => writeFile(join(cwd, "postkasten.config.json"), JSON.stringify(next)) };
+  const result = await run(api, { git, config: { ...config, dueWindowHours: 1 } });
+  expect(result.failed).toEqual([]);
+  expect(result.disabled.length + (result.waiting?.length ?? 0)).toBe(1);
+  expect(api).not.toHaveBeenCalled();
+  expect(await readState(cwd)).toEqual([]);
+});

@@ -22,34 +22,40 @@ export const DEFAULT_CONFIG = {
   gitUser: { name: "postkasten", email: "postkasten@localhost" },
 };
 
-// Only configs returned by loadConfig opt into Git-driven refreshes.
-// Keep provenance outside the public object so ordinary copies are standalone.
+// Track caller overrides separately from the safety checks on the synced file.
 const loaded = new WeakMap();
 
 export async function reloadConfig(cwd, initial) {
   const snapshot = loaded.get(initial);
-  if (!snapshot) return initial;
+  const fresh = await readConfig(cwd);
   const overrides = {};
-  for (const key of new Set([...Object.keys(snapshot), ...Object.keys(initial)])) {
-    if (!isDeepStrictEqual(snapshot[key], initial[key])) overrides[key] = initial[key];
+  for (const key of Object.keys(initial)) {
+    if (!snapshot || !isDeepStrictEqual(snapshot[key], initial[key])) overrides[key] = initial[key];
   }
-  return readConfig(cwd, overrides);
+  // A caller can narrow eligibility, never re-enable a disabled channel or
+  // bypass the destination and allowance checks against the current X policy.
+  return {
+    ...fresh, ...overrides,
+    channels: initial.channels.filter(channel => fresh.channels.includes(channel)),
+    xAccounts: fresh.xAccounts,
+    xError: fresh.xError,
+  };
 }
 
 export async function loadConfig(cwd) {
-  const config = await readConfig(cwd, {});
+  const config = await readConfig(cwd);
   loaded.set(config, structuredClone(config));
   return config;
 }
 
-async function readConfig(cwd, supplied) {
+async function readConfig(cwd) {
   let overrides = {};
   try {
     overrides = JSON.parse(await readFile(join(cwd, "postkasten.config.json"), "utf8"));
   } catch (err) {
     if (err.code !== "ENOENT") throw new Error(`postkasten.config.json: ${err.message}`);
   }
-  const config = { ...structuredClone(DEFAULT_CONFIG), ...overrides, gitUser: { ...DEFAULT_CONFIG.gitUser, ...overrides.gitUser }, ...supplied };
+  const config = { ...structuredClone(DEFAULT_CONFIG), ...overrides, gitUser: { ...DEFAULT_CONFIG.gitUser, ...overrides.gitUser } };
   if (!Array.isArray(config.channels) || config.channels.some((c) => !["linkedin", "bluesky", "x"].includes(c))) {
     throw new Error(`channels must be a list of "linkedin", "bluesky" or "x", got ${JSON.stringify(config.channels)}`);
   }
