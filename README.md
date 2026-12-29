@@ -85,7 +85,7 @@ Install FFmpeg with `ffprobe` for native media. Commit the files next to the pos
 Node 24 or newer.
 
 ```sh
-npm install github:derblub/postkasten#v0.6.0
+npm install github:derblub/postkasten#v0.7.0
 npx postkasten --help
 ```
 
@@ -115,6 +115,17 @@ Credentials come from the environment: `LINKEDIN_ACCESS_TOKEN`, `LINKEDIN_CLIENT
 Set `"notifyOnSuccess": false` in `postkasten.config.json` to receive only warnings and problems via ntfy. By default (`true`), each successful post also sends a notification. This setting leaves the publish log and state file unchanged.
 
 Set `"notificationsRequired": true` to require `NTFY_TOPIC`. Both `doctor` and `publish` exit with status 1 for a missing required topic, failed delivery or an invalid queue file. A notification failure never retries a post.
+
+### Notification preferences
+
+Set these optional fields in `postkasten.config.json`:
+
+| Field | Default | Effect |
+| --- | --- | --- |
+| `notificationProject` | `"postkasten"` | Prefix each title with a project name of 1–20 characters, without colons or line breaks. Titles are capped at 60 characters. |
+| `notificationLanguage` | `"en"` | English retains the operational details. German (`"de"`) uses short summaries without filenames, account names or raw errors. See the job log for details. |
+| `notifyJobLink` | `false` | Link alerts to the current GitLab job when a secure job URL is available. Enable this only if sharing the project path with the notification service is appropriate. |
+| `notifyOnSuccess` | `true` | Set to `false` to skip publication confirmations. |
 
 ## How publishing stays safe
 

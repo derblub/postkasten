@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-29
+
+### Added
+
+- Set `notificationProject` to prefix titles with a project name. Titles are limited to 60 characters.
+- Set `notificationLanguage` to `de` for concise German alerts. English remains the default.
+- Enable `notifyJobLink` to open the current GitLab job from an alert.
+
+### Fixed
+
+- Encode non-ASCII titles for delivery and avoid logging transport error details.
+
 ## [0.6.0] - 2026-12-29
 
 ### Added
@@ -120,7 +132,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Notifications through ntfy.
 - Examples for a content repository with GitLab CI and for GitHub Actions.
 
-[Unreleased]: https://github.com/derblub/postkasten/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/derblub/postkasten/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/derblub/postkasten/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/derblub/postkasten/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/derblub/postkasten/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/derblub/postkasten/compare/v0.3.0...v0.4.0
