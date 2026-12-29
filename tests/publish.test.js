@@ -516,7 +516,12 @@ it("does not replay a failed result over a newer uncertain attempt after a lost 
   const rejected = fakeApi(url => url.endsWith("/posts") ? new Response("", { status: 400 }) : undefined);
   const git = { ...createNullGit(), commitAndPush: async (_, message, reapply) => {
     if (!message.startsWith("failed:")) return;
-    await run(dir, { apiFetch: uncertain.fetch });
+    // A competing publisher has its own checkout of the accepted result.
+    const other = await tempRepo();
+    await writeFile(join(other, "postkasten.config.json"), '{"channels":["linkedin"]}');
+    await writeState(other, await readState(dir));
+    await run(other, { apiFetch: uncertain.fetch });
+    await writeState(dir, await readState(other));
     expect(await reapply()).toBe(false);
   } };
   await run(dir, { apiFetch: rejected.fetch, git });

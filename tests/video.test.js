@@ -66,7 +66,7 @@ it("rejects foreign registration URLs before sending any bytes", async () => {
 it("scopes the video token to the account PDS and stops on a failed job", async () => {
   const api = await mock(({ url }) => {
     if (url.includes("createSession")) return {
-      did: "did:plc:test", accessJwt: "session",
+      did: "did:plc:test", handle: "test.invalid", accessJwt: "session",
       didDoc: { service: [{ type: "AtprotoPersonalDataServer", serviceEndpoint: "https://pds.example" }] },
     };
     if (url.includes("getServiceAuth")) return { token: "service" };
@@ -92,4 +92,16 @@ it("rejects a resumed LinkedIn video owned by another member before use", async 
   const client = createLinkedIn({ fetch, token: "fake", version: "202609" });
   await expect(client.uploadVideo(owner, undefined, { resume: "urn:li:video:example" })).rejects.toThrow(/owner/);
   expect(calls).toEqual(["GET"]);
+});
+
+it.each(["jobId", "state", "did"])("requires %s before using a resumed Bluesky blob", async field => {
+  const identity = { did: "did:plc:test", handle: "test.invalid", accessJwt: "fake" };
+  const jobStatus = { jobId: "job", state: "JOB_STATE_COMPLETED", did: identity.did,
+    blob: { ref: { $link: "sample" }, mimeType: "video/mp4" } };
+  const client = createBluesky({ fetch: async url =>
+    Response.json(url.includes("createSession") ? identity : { jobStatus }) });
+  await client.login("test.invalid", "fake");
+  expect(await client.uploadVideo(undefined, "job")).toEqual(jobStatus.blob);
+  delete jobStatus[field];
+  await expect(client.uploadVideo(undefined, "job")).rejects.toThrow(/Bluesky video/);
 });

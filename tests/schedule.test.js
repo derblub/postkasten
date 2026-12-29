@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { formatLocal, offsetAt, parseAt } from "../src/schedule.js";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tempRepo } from "./helpers.js";
+import { loadConfig } from "../src/config.js";
+import { formatLocal, isDue, overdueHours, offsetAt, parseAt } from "../src/schedule.js";
 
 describe("parseAt", () => {
   it("requires an explicit offset", () => {
@@ -30,4 +34,25 @@ describe("formatLocal", () => {
   it("prints weekday, date and time in the zone", () => {
     expect(formatLocal(Date.parse("2026-09-29T06:30:00Z"), "Europe/Vienna")).toBe("Tue 2026-09-29 08:30");
   });
+});
+
+it.each(["12h", null, -1, false])("rejects an invalid due window %j", async dueWindowHours => {
+  const cwd = await tempRepo();
+  await writeFile(join(cwd, "postkasten.config.json"), JSON.stringify({ dueWindowHours }));
+  await expect(loadConfig(cwd)).rejects.toThrow(/dueWindowHours/);
+});
+
+it.each([
+  ["2026-12-30T18:00+01:00", "2026-12-30T17:00Z"],
+  ["2027-01-01T00:00+01:00", "2026-12-31T23:00Z"],
+  ["2026-03-29T03:00+02:00", "2026-03-29T01:00Z"],
+  ["2026-10-25T02:30+02:00", "2026-10-25T00:30Z"],
+  ["2026-10-25T02:30+01:00", "2026-10-25T01:30Z"],
+])("checks Vienna due time at %s", (at, utc) => {
+  const { ms, offset } = parseAt(at);
+  const now = Date.parse(utc);
+  expect(offsetAt(ms, "Europe/Vienna")).toBe(offset);
+  expect(isDue(ms, now - 1)).toBe(false);
+  expect(isDue(ms, now)).toBe(true);
+  expect(overdueHours(ms, now + 3600000)).toBe(1);
 });

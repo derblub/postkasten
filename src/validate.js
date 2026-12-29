@@ -9,7 +9,7 @@ import { countGraphemes } from "./text/graphemes.js";
 import { buildFacets, findUrls } from "./text/facets.js";
 import { escapeLittle, LINKEDIN_MAX_COMMENTARY } from "./text/linkedin-escape.js";
 import { checkRules, describeRule, parseRules } from "./text/rules.js";
-import { BLUESKY_MAX_GRAPHEMES } from "./bluesky/embed.js";
+import { BLUESKY_MAX_BYTES, BLUESKY_MAX_GRAPHEMES } from "./bluesky/embed.js";
 import { fetchImage, fetchOg } from "./og.js";
 
 export async function readOptional(path) {
@@ -60,14 +60,15 @@ export async function validate({ cwd, config, online = true, fetch: fetchImpl = 
         for (const rule of checkRules(cp[key], rules)) add(post.file, "error", `${channel}: ${what} contains ${describeRule(rule)}`);
       }
       for (const key of ["link", "image"]) {
-        if (cp[key] && !/^https?:\/\//.test(cp[key])) add(post.file, "error", `${channel}.${key} must be an absolute http(s) URL`);
+        if (cp[key] && (!/^https?:\/\/[^/\\]/i.test(cp[key]) || /[\s\\]/.test(cp[key]) || !URL.canParse(cp[key]))) {
+          add(post.file, "error", `${channel}.${key} must be an absolute http(s) URL`);
+        }
         if (cp[key]?.includes("utm_")) add(post.file, "error", `${channel}.${key} carries utm_ parameters`);
       }
       if (channel === "x") {
         const { linked, length } = analyzeX(cp);
         if (length > 280) add(post.file, "error", "x: weighted length " + length + " exceeds 280");
         if (linked) add(post.file, "warning", "x: URL posts cost about 13 times as much as plain posts");
-        if (cp.link && (!URL.canParse(cp.link) || /\s/.test(cp.link))) add(post.file, "error", "x: invalid link");
         if (config.xError || !config.channels.includes("x")) continue;
         if (!Object.hasOwn(config.xAccounts ?? {}, cp.account)) add(post.file, "error", "x: unknown account " + cp.account);
         else {
@@ -90,8 +91,14 @@ export async function validate({ cwd, config, online = true, fetch: fetchImpl = 
         }
       }
       if (channel === "bluesky") {
+        // Filter malformed subtags without excluding private or legacy tags
+        // unsupported by Intl.Locale.
+        if (cp.lang !== undefined && !/^(?:[a-z]{2,8}|[ix](?=-))(?:-[a-z0-9]{1,8})*$/i.test(cp.lang)) {
+          add(post.file, "error", "bluesky: invalid language tag");
+        }
         const n = countGraphemes(cp.text);
         if (n > BLUESKY_MAX_GRAPHEMES) add(post.file, "error", `bluesky: ${n} graphemes, limit is ${BLUESKY_MAX_GRAPHEMES}`);
+        if (Buffer.byteLength(cp.text) > BLUESKY_MAX_BYTES) add(post.file, "error", `bluesky: text exceeds ${BLUESKY_MAX_BYTES} UTF-8 bytes`);
         if (cp.link && findUrls(cp.text).length) add(post.file, "warning", "bluesky: text contains a URL although the link card already carries the link");
         try {
           buildFacets(cp.text);

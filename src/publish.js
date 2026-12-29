@@ -6,14 +6,13 @@ import { sessionX } from "./x/auth.js";
 import { gitStore } from "./x/store.js";
 import { createX, XWait } from "./x/client.js";
 import { analyzeX, reservation, localDay } from "./x/policy.js";
-import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createLinkedIn, postUrl as linkedinUrl } from "./linkedin/client.js";
 import { mediaBytes, mediaLabel } from "./media.js";
 import { createBluesky, postUrl as blueskyUrl } from "./bluesky/client.js";
 import { prepareBluesky, prepareLinkedIn } from "./prepare.js";
 import { fetchImage, fetchOg } from "./og.js";
-import { parseState, resolveStatus, serializeEntry, MAX_FAILURES } from "./state.js";
+import { withCheckoutLock, parseState, resolveStatus, appendState, MAX_FAILURES } from "./state.js";
 import { linkedinVersion, reloadConfig } from "./config.js";
 import { formatLocal, isDue, overdueHours } from "./schedule.js";
 import { validate, readOptional } from "./validate.js";
@@ -37,7 +36,12 @@ import { validate, readOptional } from "./validate.js";
  * @param {boolean} o.dryRun
  * @param {Function} o.log
  */
-export async function publish({ cwd, config, creds, nowMs, git, notify: send, fetch: apiFetch, fetchResource, dryRun = false, log = () => {}, visibility = "PUBLIC", store = gitStore }) {
+export async function publish(options) {
+  if (options.dryRun) return publishQueue(options);
+  return withCheckoutLock(options.cwd, () => publishQueue(options));
+}
+
+async function publishQueue({ cwd, config, creds, nowMs, git, notify: send, fetch: apiFetch, fetchResource, dryRun = false, log = () => {}, visibility = "PUBLIC", store = gitStore }) {
   const summary = { published: [], failed: [], skipped: [], blocked: [], givenUp: [], invalid: [], invalidDue: [], disabled: [], candidates: 0 };
   // Delivery errors affect the command result, never the state of a post.
   let notificationSettings = config;
@@ -190,7 +194,7 @@ export async function publish({ cwd, config, creds, nowMs, git, notify: send, fe
       log(`[dry run] state += ${JSON.stringify(line)}`);
       return;
     }
-    const append = () => appendFile(statePath, serializeEntry(line));
+    const append = () => appendState(statePath, line);
     await append();
     await git.commitAndPush([config.stateFile], `${entry.status}: ${entry.channel} ${entry.file}`, async () => {
       treeChanged = true;

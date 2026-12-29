@@ -28,17 +28,19 @@ function pollVideo(fetch, session, job) {
   const id = job.jobId;
   return awaitVideo(async signal => {
     if (job.did && job.did !== session.did) throw new Error("unexpected Bluesky video owner");
-    if (job.jobId && job.state !== "JOB_STATE_FAILED" && (!job.blob || (job.state && job.state !== "JOB_STATE_COMPLETED"))) {
+    if (job.jobId && job.state !== "JOB_STATE_FAILED" && (!job.blob || job.state !== "JOB_STATE_COMPLETED")) {
       const poll = await fetch(VIDEO + "getJobStatus?" + new URLSearchParams({ jobId: job.jobId }), {
         method: "GET", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
       });
       if (!poll.ok) throw new Error("Bluesky video status failed (" + poll.status + ")");
       job = (await poll.json()).jobStatus;
     }
-    if (!job || (job.jobId && job.jobId !== id) || job.state === "JOB_STATE_FAILED" || (!job.blob && !job.jobId) || (job.did && job.did !== session.did)) {
+    if (!id || job?.jobId !== id || !job.state || job.state === "JOB_STATE_FAILED" ||
+        (job.did && job.did !== session.did)) {
       throw new Error("Bluesky video processing failed");
     }
-    if (job.state && job.state !== "JOB_STATE_COMPLETED") return;
+    if (job.state !== "JOB_STATE_COMPLETED") return;
+    if (!job.did || job.did !== session.did) throw new Error("unexpected Bluesky video owner");
     if (!job.blob?.ref || job.blob.mimeType !== "video/mp4") throw new Error("missing Bluesky video blob");
     return job.blob;
   }, undefined, id);

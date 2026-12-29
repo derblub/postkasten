@@ -64,3 +64,7 @@ describe("rules", () => {
     expect(checkRules("clean", ["nope"])).toEqual([]);
   });
 });
+
+it("recognizes mixed-case schemes and keeps a bracketed IPv6 host", () => {
+  expect(findUrls("[HTTPS://[::1]].").map(u => u.url)).toEqual(["HTTPS://[::1]"]);
+});

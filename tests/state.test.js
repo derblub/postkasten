@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
-import { openIntents, orphanedEntries, parseState, resolveStatus } from "../src/state.js";
+import fs from "node:fs/promises";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { tempRepo } from "./helpers.js";
+import { appendState, withCheckoutLock, openIntents, orphanedEntries, parseState, resolveStatus } from "../src/state.js";
 
 const F = "posts/a.md";
 const AT = "2026-09-29T08:30:00+02:00";
@@ -77,4 +80,29 @@ it("still counts every legacy failed line against the scheduled attempt limit", 
   const failed = line("failed");
   const entries = [line("intent"), failed, failed, line("intent"), line("failed", {}, "2026-09-29T06:35:00Z")];
   expect(resolveStatus(entries, F, "linkedin", AT)).toEqual({ status: "given_up", failures: 3 });
+});
+
+it("excludes overlapping writers in one checkout and releases on failure", async () => {
+  const cwd = await tempRepo();
+  let writers = 0;
+  await expect(withCheckoutLock(cwd, async () => {
+    await expect(withCheckoutLock(cwd, () => ++writers)).rejects.toMatchObject({ code: "EEXIST" });
+    throw new Error("interrupted");
+  })).rejects.toThrow("interrupted");
+  expect(await withCheckoutLock(cwd, () => ++writers)).toBe(1);
+});
+
+it("separates a final unterminated line and preserves the log if replacement fails", async () => {
+  const path = join(await tempRepo(), "state/published.jsonl");
+  await fs.writeFile(path, JSON.stringify(line("failed")));
+  await appendState(path, line("intent"));
+  const before = await fs.readFile(path, "utf8");
+  expect(parseState(before)).toEqual([line("failed"), line("intent")]);
+  const rename = vi.spyOn(fs, "rename").mockRejectedValueOnce(new Error("disk full"));
+  try {
+    await expect(appendState(path, line("published"))).rejects.toThrow("disk full");
+    expect(await fs.readFile(path, "utf8")).toBe(before);
+  } finally {
+    rename.mockRestore();
+  }
 });

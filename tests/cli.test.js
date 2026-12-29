@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { readFile, writeFile } from "node:fs/promises";
-import { credentials, linkedinVersion } from "../src/config.js";
+import { credentials, linkedinVersion, loadConfig } from "../src/config.js";
 import { createRecordingFetch } from "../src/dryrun.js";
 import { expiryWarning } from "../src/cli/doctor.js";
 import { openIntents, resolveStatus } from "../src/state.js";
@@ -144,4 +144,30 @@ it.each(["--drop", "--published"])("resolves two legacy intents one at a time wi
   const final = await readState(cwd);
   expect(openIntents(final)).toEqual([]);
   expect(resolveStatus(final, file, channel, at).status).toBe(action === "--drop" ? "pending" : "published");
+});
+
+it.each(["202600", "202613"])("rejects an impossible LinkedIn version month %s", async version => {
+  const cwd = await tempRepo();
+  await writeFile(join(cwd, "postkasten.config.json"), JSON.stringify({ linkedinVersion: version }));
+  await expect(loadConfig(cwd)).rejects.toThrow(/YYYYMM/);
+  expect(() => linkedinVersion(credentials({ LINKEDIN_VERSION: version }), {})).toThrow(/YYYYMM/);
+});
+
+it("previews only outstanding channels and reports an unresolved attempt", async () => {
+  const cwd = await tempRepo();
+  const file = "posts/2026-09-29-example.md";
+  const at = "2026-09-29T08:30:00+02:00";
+  const done = { file, channel: "linkedin", at, status: "published" };
+  const open = { file, channel: "bluesky", at, status: "intent", attemptId: "first" };
+  const preview = () => promisify(execFile)(process.execPath, [BIN, "publish", "--dry-run", "--now", at], { cwd, env: {} });
+  await writeState(cwd, [done]);
+  const { stdout } = await preview();
+  expect(JSON.parse(stdout).summary.published.map(item => item.channel)).toEqual(["bluesky"]);
+  await writeState(cwd, [done, open]);
+  const blocked = await preview().catch(error => error);
+  expect(blocked.code).toBe(1);
+  expect(JSON.parse(blocked.stdout)).toMatchObject({
+    summary: { published: [], blocked: [{ file, channel: "bluesky" }] }, requests: [],
+  });
+  expect(await readState(cwd)).toEqual([done, open]);
 });

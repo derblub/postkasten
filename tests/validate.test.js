@@ -83,3 +83,48 @@ Second
   const result = await validate({ cwd, config: await loadConfig(cwd), online: false });
   expect(result.problems).toContainEqual({ file, level: "error", message: "duplicate section: ## " + channel });
 });
+
+it("rejects oversized Bluesky text below 300 graphemes offline", async () => {
+  const cwd = await tempRepo();
+  await writeFile(join(cwd, "posts/large.md"), `---
+at: 2026-12-30T18:00+01:00
+bluesky:
+  text: true
+---
+## bluesky
+${"👨‍👩‍👧‍👦".repeat(121)}`);
+  const result = await validate({ cwd, config: await loadConfig(cwd), online: false });
+  expect(result.ok).toBe(false);
+  expect(result.problems[0].message).toContain("3000 UTF-8 bytes");
+});
+
+it.each(["linkedin", "bluesky"])("checks %s card URLs even with all overrides offline", async channel => {
+  const cwd = await tempRepo();
+  const file = "posts/bad-url.md";
+  await writeFile(join(cwd, file), `---
+at: 2026-12-30T18:00+01:00
+${channel}:
+  link: https://
+  title: Example
+  description: Test
+  image: https://bad host/image.png
+---
+## ${channel}
+Example`);
+  const result = await validate({ cwd, config: await loadConfig(cwd), online: false });
+  expect(result.problems.filter(p => p.file === file && p.level === "error")).toHaveLength(2);
+});
+
+it.each(["de_AT", "en--US", "123"])("rejects malformed Bluesky language tag %s without captions", async lang => {
+  const cwd = await tempRepo();
+  await writeFile(join(cwd, "posts/language.md"), `---
+at: 2027-01-01T12:00+01:00
+bluesky:
+  text: true
+  lang: ${lang}
+---
+## bluesky
+Hello`);
+  const result = await validate({ cwd, config: await loadConfig(cwd), online: false });
+  expect(result.problems).toContainEqual({ file: "posts/language.md", level: "error", message: "bluesky: invalid language tag" });
+});

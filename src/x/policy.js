@@ -26,7 +26,9 @@ const single = /[\u0000-\u10ff\u2000-\u200d\u2010-\u201f\u2032-\u2037]/u;
 
 export function analyzeX(cp) {
   let text = cp.text.normalize("NFC");
-  if (cp.link && !findUrls(text).some(u => u.url === cp.link) && !text.split(/\s+/).includes(cp.link)) {
+  const link = cp.link && URL.parse(cp.link);
+  const sameLink = u => u.url === cp.link || (link && URL.parse(u.url)?.href === link.href);
+  if (cp.link && !findUrls(text).some(sameLink) && !text.split(/\s+/).includes(cp.link)) {
     text += "\n" + cp.link;
   }
   let length = 0, linked = false;

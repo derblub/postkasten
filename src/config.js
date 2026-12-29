@@ -3,6 +3,8 @@ import { checkAccounts } from "./x/policy.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
+export const LINKEDIN_VERSION_PATTERN = /^\d{4}(?:0[1-9]|1[0-2])$/;
+
 /**
  * `postkasten.config.json` in the content repo, with defaults. Credentials
  * never live here; they come from the environment (see `credentials`).
@@ -60,10 +62,13 @@ async function readConfig(cwd) {
     if (err.code !== "ENOENT") throw new Error(`postkasten.config.json: ${err.message}`);
   }
   const config = { ...structuredClone(DEFAULT_CONFIG), ...overrides, gitUser: { ...DEFAULT_CONFIG.gitUser, ...overrides.gitUser } };
+  if (!Number.isFinite(config.dueWindowHours) || config.dueWindowHours < 0) {
+    throw new Error("dueWindowHours must be a non-negative number");
+  }
   if (!Array.isArray(config.channels) || config.channels.some((c) => !["linkedin", "bluesky", "x"].includes(c))) {
     throw new Error(`channels must be a list of "linkedin", "bluesky" or "x", got ${JSON.stringify(config.channels)}`);
   }
-  if (!/^\d{6}$/.test(String(config.linkedinVersion))) {
+  if (!LINKEDIN_VERSION_PATTERN.test(String(config.linkedinVersion))) {
     throw new Error(`linkedinVersion must be YYYYMM, got ${config.linkedinVersion}`);
   }
   for (const key of ["notificationsRequired", "notifyOnSuccess"]) {
@@ -116,6 +121,6 @@ export function credentials(env = process.env) {
 export function linkedinVersion(creds, config) {
   const version = creds.linkedin.version;
   if (version === undefined) return config.linkedinVersion;
-  if (!/^\d{6}$/.test(version)) throw new Error(`LINKEDIN_VERSION must be YYYYMM, got ${version}`);
+  if (!LINKEDIN_VERSION_PATTERN.test(version)) throw new Error(`LINKEDIN_VERSION must be YYYYMM, got ${version}`);
   return version;
 }

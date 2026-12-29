@@ -44,8 +44,9 @@ export function createX({ fetch, token, processingMs = 300000 }) {
   async function ready(media, info, resume) {
     const signal = AbortSignal.timeout(processingMs);
     try {
-      while (resume || (info && info.state !== "succeeded")) {
+      while (resume || (info !== undefined && info?.state !== "succeeded")) {
         if (!resume) {
+          if (!info) throw new Error("X media status unknown");
           if (info.state === "failed") throw Object.assign(new Error("X media processing failed"), { failedMediaId: media });
           if (!["pending", "in_progress"].includes(info.state)) throw new Error("X media processing failed");
           const delay = info.check_after_secs ?? 2;
@@ -54,7 +55,7 @@ export function createX({ fetch, token, processingMs = 300000 }) {
         }
         resume = false;
         const data = await request("media/upload?media_id=" + media, undefined, { signal });
-        if (id(data) !== media || data.processing_info === null) throw new Error("X media status unknown");
+        if (id(data) !== media) throw new Error("X media status unknown");
         info = data.processing_info;
       }
     } catch (error) {

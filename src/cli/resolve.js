@@ -1,6 +1,5 @@
-import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
-import { parseState, openIntents, serializeEntry } from "../state.js";
+import { withCheckoutLock, parseState, openIntents, appendState } from "../state.js";
 import { readOptional } from "../validate.js";
 import { context, log } from "./context.js";
 
@@ -10,6 +9,10 @@ export async function run(args) {
   const [file, channel] = args.positionals.slice(1);
   if (!file || !channel) throw new Error(usage);
   const { cwd, config } = await context();
+  return withCheckoutLock(cwd, () => resolve(args, file, channel, cwd, config));
+}
+
+async function resolve(args, file, channel, cwd, config) {
   const statePath = join(cwd, config.stateFile);
   const state = parseState(await readOptional(statePath));
   const pending = openIntents(state).filter(i => i.file === file && i.channel === channel);
@@ -27,6 +30,6 @@ export async function run(args) {
   } else {
     throw new Error("pass --published <id> (it is on the platform) or --drop (it is not)");
   }
-  await appendFile(statePath, serializeEntry({ ...entry, attemptId: open.attemptId, ts: new Date().toISOString() }));
+  await appendState(statePath, { ...entry, attemptId: open.attemptId, ts: new Date().toISOString() });
   log(`wrote ${entry.status} line for ${file} ${channel}; commit and push ${config.stateFile}`);
 }
