@@ -114,3 +114,17 @@ Example`);
   const result = await validate({ cwd, config: await loadConfig(cwd), online: false });
   expect(result.problems.filter(p => p.file === file && p.level === "error")).toHaveLength(2);
 });
+
+it.each(["de_AT", "en--US", "123"])("rejects malformed Bluesky language tag %s without captions", async lang => {
+  const cwd = await tempRepo();
+  await writeFile(join(cwd, "posts/language.md"), `---
+at: 2027-01-01T12:00+01:00
+bluesky:
+  text: true
+  lang: ${lang}
+---
+## bluesky
+Hello`);
+  const result = await validate({ cwd, config: await loadConfig(cwd), online: false });
+  expect(result.problems).toContainEqual({ file: "posts/language.md", level: "error", message: "bluesky: invalid language tag" });
+});

@@ -91,6 +91,11 @@ export async function validate({ cwd, config, online = true, fetch: fetchImpl = 
         }
       }
       if (channel === "bluesky") {
+        // Filter malformed subtags without excluding private or legacy tags
+        // unsupported by Intl.Locale.
+        if (cp.lang !== undefined && !/^(?:[a-z]{2,8}|[ix](?=-))(?:-[a-z0-9]{1,8})*$/i.test(cp.lang)) {
+          add(post.file, "error", "bluesky: invalid language tag");
+        }
         const n = countGraphemes(cp.text);
         if (n > BLUESKY_MAX_GRAPHEMES) add(post.file, "error", `bluesky: ${n} graphemes, limit is ${BLUESKY_MAX_GRAPHEMES}`);
         if (Buffer.byteLength(cp.text) > BLUESKY_MAX_BYTES) add(post.file, "error", `bluesky: text exceeds ${BLUESKY_MAX_BYTES} UTF-8 bytes`);
