@@ -48,6 +48,18 @@ export async function publish({ cwd, config, creds, nowMs, git, notify: send, fe
     }
   };
   const initial = config;
+  function checkNotifications(settings) {
+    if (settings.notificationsRequired && !creds.ntfyTopic && !summary.notificationFailed) {
+      log("NTFY_TOPIC is required by notificationsRequired");
+      summary.notificationFailed = true;
+    }
+  }
+  checkNotifications(initial);
+  async function refreshConfig() {
+    const fresh = await reloadConfig(cwd, initial);
+    checkNotifications(fresh);
+    return fresh;
+  }
   const enabled = new Set(config.channels);
   const statePath = join(cwd, config.stateFile);
   const clock = () => dryRun ? nowMs : Date.now();
@@ -57,7 +69,7 @@ export async function publish({ cwd, config, creds, nowMs, git, notify: send, fe
   // lower a limit. Never continue under a stale policy after a Git sync.
   async function checkPolicy(channel) {
     if (dryRun) return;
-    const fresh = await reloadConfig(cwd, initial);
+    const fresh = await refreshConfig();
     const keys = ["branch", "stateFile", "postsDir", "rulesFile", "timezone", "dueWindowHours"];
     if (channel === "x") keys.push("xAccounts");
     if (channel === "bluesky") keys.push("bskyService");
@@ -109,7 +121,7 @@ export async function publish({ cwd, config, creds, nowMs, git, notify: send, fe
     try {
       await git.preflight();
       if (!dryRun) {
-        const fresh = await reloadConfig(cwd, initial);
+        const fresh = await refreshConfig();
         // The Git client and state path are already bound to this run.
         if (fresh.branch !== config.branch || fresh.stateFile !== config.stateFile) {
           throw new Error("branch or stateFile changed during sync, restart publish");
@@ -126,11 +138,6 @@ export async function publish({ cwd, config, creds, nowMs, git, notify: send, fe
     pass = await collect();
   }
   const { state, candidates } = pass;
-  if ((initial.notificationsRequired || config.notificationsRequired) && !creds.ntfyTopic) {
-    log("NTFY_TOPIC is required by notificationsRequired");
-    summary.notificationFailed = true;
-  }
-
   for (const { file, errors } of pass.invalid) {
     summary.invalid.push(file);
     log(`skipping ${file}: ${errors.join("; ")}`);
@@ -182,6 +189,8 @@ export async function publish({ cwd, config, creds, nowMs, git, notify: send, fe
     await append();
     await git.commitAndPush([config.stateFile], `${entry.status}: ${entry.channel} ${entry.file}`, async () => {
       treeChanged = true;
+      // Results and already accepted events also see the synced requirement.
+      await refreshConfig();
       const latest = parseState(await readOptional(statePath));
       const sameKey = e => e.file === line.file && e.channel === line.channel;
       const remote = latest.filter(sameKey);

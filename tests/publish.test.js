@@ -546,3 +546,21 @@ it.each(["copy", "edited"])("honors the caller's shorter due window in a config 
   expect(summary.skipped).toHaveLength(mode === "copy" ? 2 : 1);
   expect(api.requests).toEqual([]);
 });
+
+it.each(["intent", "published"])("checks required notifications again at a rejected %s push", async phase => {
+  const dir = await tempRepo();
+  const path = join(dir, "postkasten.config.json");
+  await writeFile(path, '{"channels":["linkedin"]}');
+  const git = { ...createNullGit(), commitAndPush: async (_, message, reapply) => {
+    if (!message.startsWith(phase + ":")) return;
+    await writeState(dir, (await readState(dir)).slice(0, -1));
+    await writeFile(path, '{"channels":["linkedin"],"notificationsRequired":true}');
+    await reapply();
+  } };
+  const { summary, requests } = await run(dir, { git });
+  expect(summary.notificationFailed).toBe(true);
+  expect(exitCode(summary)).toBe(1);
+  expect(requests.filter(r => r.url.endsWith("/posts"))).toHaveLength(1);
+  expect((await run(dir)).requests).toEqual([]);
+  expect(await lines(dir)).toEqual(["linkedin:intent", "linkedin:published"]);
+});
