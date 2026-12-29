@@ -85,7 +85,7 @@ Install FFmpeg with `ffprobe` for native media. Commit the files next to the pos
 Node 24 or newer.
 
 ```sh
-npm install github:derblub/postkasten#v0.4.0
+npm install github:derblub/postkasten#v0.5.0
 npx postkasten --help
 ```
 

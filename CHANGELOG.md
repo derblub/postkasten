@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-29
+
 ### Version changes
 
 - Before upgrading or rolling back, stop all publishers and resolve every open intent with the outgoing version. Never run two versions on the same queue at once. See [the upgrade and rollback steps](docs/ci.md#upgrading-or-rolling-back).
@@ -112,7 +114,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Notifications through ntfy.
 - Examples for a content repository with GitLab CI and for GitHub Actions.
 
-[Unreleased]: https://github.com/derblub/postkasten/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/derblub/postkasten/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/derblub/postkasten/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/derblub/postkasten/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/derblub/postkasten/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/derblub/postkasten/compare/v0.1.3...v0.2.0
