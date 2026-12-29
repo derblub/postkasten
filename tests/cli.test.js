@@ -1,4 +1,4 @@
-import { tempRepo } from "./helpers.js";
+import { readState, tempRepo, writeState } from "./helpers.js";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { execFile } from "node:child_process";
@@ -8,6 +8,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { credentials, linkedinVersion } from "../src/config.js";
 import { createRecordingFetch } from "../src/dryrun.js";
 import { expiryWarning } from "../src/cli/doctor.js";
+import { openIntents, resolveStatus } from "../src/state.js";
 import { imageType } from "../src/cli/bluesky.js";
 
 const BIN = fileURLToPath(new URL("../bin/postkasten.js", import.meta.url));
@@ -121,4 +122,26 @@ it("packs the CLI, its command modules and the library entry point offline", asy
   expect(pkg.files.map(f => f.path)).toEqual(expect.arrayContaining([
     "bin/postkasten.js", "src/index.js", "src/cli/doctor.js", "src/cli/publish.js", "src/accounts.js", "docs/ci.md",
   ]));
+});
+
+it.each(["--drop", "--published"])("resolves two legacy intents one at a time with %s", async action => {
+  const cwd = await tempRepo();
+  const file = "posts/2026-09-29-example.md";
+  const channel = "linkedin";
+  const at = "2026-09-29T08:30:00+02:00";
+  const later = "2026-09-29T09:30:00+02:00";
+  const intent = { file, channel, at, status: "intent" };
+  await writeState(cwd, [intent, { ...intent, at: later }]);
+  const resolve = (...args) => promisify(execFile)(process.execPath, [BIN, "resolve", file, channel, ...args], { cwd, env: {} });
+  await resolve(...(action === "--drop" ? [action] : [action, "example"]));
+  const partial = await readState(cwd);
+  expect(partial.at(-1).at).toBe(later);
+  expect(openIntents(partial)).toEqual([intent]);
+  expect(resolveStatus(partial, file, channel, at).status).toBe("blocked");
+  // A legacy reader retries after any failed/resolved line past the last intent.
+  expect(partial.at(-1).status).toBe(action === "--drop" ? "resolved_partial" : "published");
+  await resolve("--drop");
+  const final = await readState(cwd);
+  expect(openIntents(final)).toEqual([]);
+  expect(resolveStatus(final, file, channel, at).status).toBe(action === "--drop" ? "pending" : "published");
 });

@@ -72,3 +72,9 @@ it("keeps ambiguous legacy histories blocked", () => {
     [line("intent"), line("failed", { at: "2030-01-01T00:00:00Z" })],
   ]) expect(resolveStatus(entries, F, "linkedin", AT).status).toBe("blocked");
 });
+
+it("still counts every legacy failed line against the scheduled attempt limit", () => {
+  const failed = line("failed");
+  const entries = [line("intent"), failed, failed, line("intent"), line("failed", {}, "2026-09-29T06:35:00Z")];
+  expect(resolveStatus(entries, F, "linkedin", AT)).toEqual({ status: "given_up", failures: 3 });
+});

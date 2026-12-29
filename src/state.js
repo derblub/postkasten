@@ -72,7 +72,7 @@ export function openIntents(entries) {
     if (e.status === "intent") {
       if (!pending.has(key)) pending.set(key, []);
       pending.get(key).push(e);
-    } else if (["published", "failed", "resolved"].includes(e.status)) {
+    } else if (["published", "failed", "resolved", "resolved_partial"].includes(e.status)) {
       // Old logs paired results by append order. A replay of the exact
       // same legacy line cannot settle a later intent.
       if (e.attemptId === undefined && e.ts) {
