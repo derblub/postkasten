@@ -1,3 +1,4 @@
+import { notification } from "./notification-text.js";
 import { VideoPending } from "./processing.js";
 import { checkAccount } from "./accounts.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -39,9 +40,10 @@ import { validate, readOptional } from "./validate.js";
 export async function publish({ cwd, config, creds, nowMs, git, notify: send, fetch: apiFetch, fetchResource, dryRun = false, log = () => {}, visibility = "PUBLIC", store = gitStore }) {
   const summary = { published: [], failed: [], skipped: [], blocked: [], givenUp: [], invalid: [], invalidDue: [], disabled: [], candidates: 0 };
   // Delivery errors affect the command result, never the state of a post.
-  const notify = async message => {
+  let notificationSettings = config;
+  const notify = async (event, message) => {
     try {
-      if (await send(message) === false && creds.ntfyTopic) summary.notificationFailed = true;
+      if (await send(notification(notificationSettings, event, message)) === false && creds.ntfyTopic) summary.notificationFailed = true;
     } catch {
       log("notification delivery failed");
       summary.notificationFailed = true;
@@ -50,6 +52,7 @@ export async function publish({ cwd, config, creds, nowMs, git, notify: send, fe
   const initial = config;
   let notifyOnSuccess;
   function applyNotificationSettings(settings) {
+    notificationSettings = settings;
     notifyOnSuccess = settings.notifyOnSuccess !== false;
     if (settings.notificationsRequired && !creds.ntfyTopic && !summary.notificationFailed) {
       log("NTFY_TOPIC is required by notificationsRequired");
@@ -134,7 +137,7 @@ export async function publish({ cwd, config, creds, nowMs, git, notify: send, fe
       }
     } catch (err) {
       log(err.message);
-      await notify({ title: "postkasten: git preflight failed", priority: "high", tags: ["rotating_light"], message: err.message });
+      await notify("preflight", { title: "git preflight failed", priority: "high", tags: ["rotating_light"], message: err.message });
       throw err;
     }
     pass = await collect();
@@ -157,16 +160,16 @@ export async function publish({ cwd, config, creds, nowMs, git, notify: send, fe
   summary.candidates = candidates.length;
 
   if (pass.invalidDue.length) {
-    await notify({
-      title: "postkasten: due post is invalid",
+    await notify("invalid", {
+      title: "due post is invalid",
       priority: "high",
       tags: ["warning"],
       message: pass.invalidDue.map((i) => `${i.file}: ${i.errors.join("; ")}`).join("\n") + "\nNot posted. Fix it (postkasten validate); the next run posts it.",
     });
   }
   if (summary.blocked.length) {
-    await notify({
-      title: "postkasten: open intent",
+    await notify("intent", {
+      title: "open intent",
       priority: "high",
       tags: ["warning"],
       message: summary.blocked.map((b) => `${b.file} (${b.channel}) has an intent without a result. Check the platform and run: postkasten resolve ${b.file} ${b.channel} --published <id> | --drop`).join("\n"),
@@ -302,7 +305,7 @@ export async function publish({ cwd, config, creds, nowMs, git, notify: send, fe
       }
       summary.skipped.push({ file: post.file, channel });
       log(`skipped ${label}: overdue ${hours.toFixed(1)} h`);
-      await notify({ title: "postkasten: post skipped", priority: "default", tags: ["hourglass"], message: `${label} was ${hours.toFixed(1)} h overdue and was not posted. Re-date it to post it.` });
+      await notify("skipped", { title: "post skipped", priority: "default", tags: ["hourglass"], message: `${label} was ${hours.toFixed(1)} h overdue and was not posted. Re-date it to post it.` });
       continue;
     }
 
@@ -314,12 +317,12 @@ export async function publish({ cwd, config, creds, nowMs, git, notify: send, fe
         await record({ file: post.file, channel, status: "failed", at: post.at, error: err.message, ...discard }, recheck);
       } catch (stateErr) {
         if (stateErr instanceof XWait) throw stateErr;
-        await notify({ title: "postkasten: state lost", priority: "high", tags: ["rotating_light"], message: `${label} failed (${err.message}) and the failed line could not be pushed: ${stateErr.message}` });
+        await notify("failedState", { title: "state lost", priority: "high", tags: ["rotating_light"], message: `${label} failed (${err.message}) and the failed line could not be pushed: ${stateErr.message}` });
         throw stateErr;
       }
       summary.failed.push({ file: post.file, channel, error: err.message });
-      await notify({
-        title: n >= MAX_FAILURES ? `postkasten: giving up on ${channel}` : `postkasten: ${channel} failed (${n}/${MAX_FAILURES})`,
+      await notify(n >= MAX_FAILURES ? "exhausted" : "failed", {
+        title: n >= MAX_FAILURES ? `giving up on ${channel}` : `${channel} failed (${n}/${MAX_FAILURES})`,
         priority: "high",
         tags: ["x"],
         message: `${label}\n${err.message}${n >= MAX_FAILURES ? "\nNo more attempts. Fix the cause and re-date the post." : ""}`,
@@ -347,8 +350,8 @@ export async function publish({ cwd, config, creds, nowMs, git, notify: send, fe
           // A connection problem belongs to the account, not the post.
           summary.failed.push({ file: post.file, channel, error: error.message });
           log(label + " " + error.message);
-          await once("notify/x/" + cp.account, () => notify({
-            title: "postkasten: X " + cp.account, priority: "high", message: error.message,
+          await once("notify/x/" + cp.account, () => notify("xLogin", {
+            title: "X " + cp.account, priority: "high", message: error.message,
           }));
           continue;
         }
@@ -386,8 +389,8 @@ export async function publish({ cwd, config, creds, nowMs, git, notify: send, fe
             const message = `${channel} account verification failed: ${error.message}`;
             summary.failed.push({ file: post.file, channel, error: message });
             wait(post, channel, message);
-            await once("notify/" + channel, () => notify({
-              title: "postkasten: account verification failed", priority: "high", message,
+            await once("notify/" + channel, () => notify("verification", {
+              title: "account verification failed", priority: "high", message,
             }));
             continue;
           }
@@ -460,7 +463,7 @@ export async function publish({ cwd, config, creds, nowMs, git, notify: send, fe
         continue;
       }
       log(`cannot write intent, stopping: ${err.message}`);
-      await notify({ title: "postkasten: cannot push state", priority: "high", tags: ["rotating_light"], message: err.message });
+      await notify("push", { title: "cannot push state", priority: "high", tags: ["rotating_light"], message: err.message });
       throw err;
     }
 
@@ -494,8 +497,8 @@ export async function publish({ cwd, config, creds, nowMs, git, notify: send, fe
       // The create request may have succeeded: keep the intent open, never retry blindly.
       log(`outcome unknown ${label}: ${err.message}`);
       summary.failed.push({ file: post.file, channel, error: err.message, note: "outcome unknown, intent left open" });
-      await notify({
-        title: `postkasten: ${channel} outcome unknown`,
+      await notify("unknown", {
+        title: `${channel} outcome unknown`,
         priority: "high",
         tags: ["warning"],
         message: `${label}\n${err.message}\nThe post may exist. Check ${channel} and run: ${resolveHint} --published <id> | --drop`,
@@ -507,8 +510,8 @@ export async function publish({ cwd, config, creds, nowMs, git, notify: send, fe
       await record({ file: post.file, channel, status: "published", at: post.at, id: result.id, url: result.url, ...(result.duplicate ? { note: "already on the platform" } : {}) });
     } catch (stateErr) {
       log(`published ${label} but cannot push state, stopping: ${stateErr.message}`);
-      await notify({
-        title: "postkasten: state lost",
+      await notify("publishedState", {
+        title: "state lost",
         priority: "high",
         tags: ["rotating_light"],
         click: result.url ?? undefined,
@@ -519,7 +522,7 @@ export async function publish({ cwd, config, creds, nowMs, git, notify: send, fe
     summary.published.push({ file: post.file, channel, ...result });
     log(`published ${label}: ${result.url ?? result.id}`);
     if (notifyOnSuccess) {
-      await notify({ title: `Posted on ${channel}`, tags: ["mailbox_with_mail"], message: `${card.title}\n${result.url ?? ""}`.trim(), click: result.url ?? undefined });
+      await notify("published", { title: `Posted on ${channel}`, tags: ["mailbox_with_mail"], message: `${card.title}\n${result.url ?? ""}`.trim(), click: result.url ?? undefined });
     }
   }
   return summary;

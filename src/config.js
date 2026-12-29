@@ -12,6 +12,9 @@ export const DEFAULT_CONFIG = {
   dueWindowHours: 12,
   notificationsRequired: false,
   notifyOnSuccess: true,
+  notificationProject: "postkasten",
+  notificationLanguage: "en",
+  notifyJobLink: false,
   linkedinVersion: "202609",
   bskyService: "https://bsky.social",
   branch: "main",
@@ -66,6 +69,13 @@ async function readConfig(cwd) {
   for (const key of ["notificationsRequired", "notifyOnSuccess"]) {
     if (typeof config[key] !== "boolean") throw new Error(`${key} must be true or false`);
   }
+  const project = config.notificationProject;
+  if (typeof project !== "string" || !project || project.trim() !== project ||
+      Array.from(project).length > 20 || /[:\p{Cc}\p{Zl}\p{Zp}]/u.test(project)) {
+    throw new Error("notificationProject must be a single name of 1–20 characters without colons");
+  }
+  if (!["en", "de"].includes(config.notificationLanguage)) throw new Error("notificationLanguage must be en or de");
+  if (typeof config.notifyJobLink !== "boolean") throw new Error("notifyJobLink must be true or false");
   const accounts = config.expectedAccounts;
   if (accounts !== undefined && (!accounts || typeof accounts !== "object" || Array.isArray(accounts) ||
       Object.entries(accounts).some(([channel, value]) => !["linkedin", "bluesky"].includes(channel) ||

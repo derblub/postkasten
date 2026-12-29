@@ -1,3 +1,4 @@
+import { notification } from "../notification-text.js";
 import { checkAccount } from "../accounts.js";
 import { sessionX } from "../x/auth.js";
 import { gitStore } from "../x/store.js";
@@ -46,12 +47,12 @@ export async function run(_args, getContext = context, fetch = globalThis.fetch,
         findings.push(`LinkedIn token valid until ${when} (${days.toFixed(1)} days)`);
         const warning = expiryWarning(days);
         if (warning) {
-          const delivered = await notify({
+          const delivered = await notify(notification(config, "expiry", {
             title: `LinkedIn token expires in ${warning.days} day(s)`,
             priority: warning.priority,
             tags: ["key"],
             message: `Valid until ${when}. Renew: postkasten linkedin auth, then update LINKEDIN_ACCESS_TOKEN in CI.`,
-          });
+          }, when));
           if (delivered === false && creds.ntfyTopic) deliveryFailed = true;
         }
       }
@@ -127,7 +128,9 @@ export async function run(_args, getContext = context, fetch = globalThis.fetch,
   for (const f of findings) out(`✓ ${f}`);
   for (const p of problems) out(`✗ ${p}`);
   if (problems.length) {
-    await notify({ title: "postkasten doctor", priority: "high", tags: ["stethoscope"], message: problems.join("\n") });
+    await notify(notification(config, "doctor", {
+      title: "doctor", priority: "high", tags: ["stethoscope"], message: problems.join("\n"),
+    }));
     process.exitCode = 1;
   } else if (deliveryFailed) {
     log("notification delivery failed");

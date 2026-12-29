@@ -1,3 +1,4 @@
+import { notification } from "./notification-text.js";
 // Trust only the identity returned by the service, never the login identifier.
 export function checkAccount(config, channel, { personUrn, did, handle }) {
   const expected = config.expectedAccounts?.[channel];
@@ -18,7 +19,9 @@ export async function verifyInteractiveAccount(context, channel, identity) {
   try {
     checkAccount(context.config, channel, identity);
   } catch (error) {
-    await context.notify({ title: "postkasten: account mismatch", priority: "high", message: error.message });
+    await context.notify(notification(context.config, "mismatch", {
+      title: "account mismatch", priority: "high", message: error.message,
+    }));
     throw error;
   }
 }

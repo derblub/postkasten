@@ -101,7 +101,7 @@ Bonjour #Paris
 
     expect(git.calls[0]).toEqual(["preflight"]);
     expect(git.calls.slice(1).map((c) => c[2])).toEqual([`intent: linkedin ${FILE}`, `published: linkedin ${FILE}`, `intent: bluesky ${FILE}`, `published: bluesky ${FILE}`]);
-    expect(notifications.map((n) => n.title)).toEqual(["Posted on linkedin", "Posted on bluesky"]);
+    expect(notifications.map((n) => n.title)).toEqual(["postkasten: Posted on linkedin", "postkasten: Posted on bluesky"]);
 
     const stripped = requests.map((r) => ({ ...r, body: r.body && typeof r.body === "object" && r.body.record ? { ...r.body, record: { ...r.body.record, createdAt: "<now>" } } : r.body }));
     expect(stripped).toMatchSnapshot();
@@ -605,4 +605,13 @@ it.each(["linkedin", "bluesky"])("does not spend attempts when %s identity canno
     expect(await readState(dir)).toEqual([]);
   }
   expect((await run(dir)).summary.published).toHaveLength(1);
+});
+
+it("uses the configured language and project for skipped posts", async () => {
+  const dir = await tempRepo();
+  await writeFile(join(dir, "postkasten.config.json"), JSON.stringify({
+    notificationLanguage: "de", notificationProject: "News", notifyOnSuccess: false,
+  }));
+  const { notifications } = await run(dir, { nowMs: DUE + 24 * 3600_000 });
+  expect(notifications.map(n => n.title)).toEqual(["News: Beitrag übersprungen", "News: Beitrag übersprungen"]);
 });
