@@ -56,7 +56,7 @@ export function createLinkedIn({ fetch: fetchImpl = globalThis.fetch, token, ver
     /** OpenID Connect userinfo; `sub` is the member id behind `urn:li:person:{sub}`. */
     async userinfo() {
       const { json } = await request("GET", "/v2/userinfo");
-      if (!json?.sub) throw new Error("LinkedIn userinfo has no `sub`");
+      if (typeof json?.sub !== "string" || !json.sub.trim()) throw new Error("LinkedIn userinfo has no `sub`");
       return { ...json, personUrn: `urn:li:person:${json.sub}` };
     },
 

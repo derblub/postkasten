@@ -76,7 +76,7 @@ Run `postkasten doctor` and check the returned LinkedIn author URN and Bluesky D
 }
 ```
 
-Prefer a DID for Bluesky because handles can change. Handles compare case-insensitively without a leading @. DIDs and LinkedIn person URNs must match exactly. Leaving a channel out uses the signed-in account and prints a hint in `doctor`. A mismatch fails that channel and triggers a notification. No media or post is sent for it and no attempt is recorded. The other channels can continue. The check also applies to test posts and Bluesky profile updates. Offline previews use simulated identities and skip this check.
+Prefer a DID for Bluesky because handles can change. Handles compare case-insensitively without a leading @. DIDs and LinkedIn person URNs must match exactly. Leaving a channel out uses the signed-in account and prints a hint in `doctor`. A mismatch, incomplete identity or unavailable login with an expected account fails that channel and triggers a notification. The post remains pending within its due window. No media or post is sent for it and no attempt is recorded. The other channels can continue. The check also applies to test posts and Bluesky profile updates. Offline previews use simulated identities and skip this check.
 
 ## Enabling channels one at a time
 

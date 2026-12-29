@@ -428,7 +428,7 @@ it("keeps the original account restriction and never logs in at a changed servic
   const git = { ...createNullGit(), preflight: () => writeFile(path, '{"bskyService":"https://other.invalid"}') };
   const { summary, requests } = await run(dir, { git });
   expect(summary.failed[0].error).toContain("expectedAccounts.linkedin mismatch");
-  expect(summary.waiting[0].channel).toBe("bluesky");
+  expect(summary.waiting.map(w => w.channel)).toEqual(["linkedin", "bluesky"]);
   expect(requests.map(r => r.url)).toEqual(["https://api.linkedin.com/v2/userinfo"]);
   expect(await readState(dir)).toEqual([]);
 });
@@ -563,4 +563,18 @@ it.each(["intent", "published"])("checks required notifications again at a rejec
   expect(requests.filter(r => r.url.endsWith("/posts"))).toHaveLength(1);
   expect((await run(dir)).requests).toEqual([]);
   expect(await lines(dir)).toEqual(["linkedin:intent", "linkedin:published"]);
+});
+
+it.each(["linkedin", "bluesky"])("does not spend attempts when %s identity cannot be verified", async channel => {
+  const dir = await tempRepo();
+  const expectedAccounts = { linkedin: "urn:li:person:DRYRUN", bluesky: "did:plc:dryrun" };
+  await writeFile(join(dir, "postkasten.config.json"), JSON.stringify({ channels: [channel], expectedAccounts }));
+  for (const response of [new Response("", { status: 503 }), Response.json({}), Response.json({ did: "did:plc:dryrun" })]) {
+    const { summary, notifications } = await run(dir, { apiFetch: async () => response });
+    expect(exitCode(summary)).toBe(1);
+    expect(summary.waiting).toHaveLength(1);
+    expect(notifications[0].message).toContain("account verification failed");
+    expect(await readState(dir)).toEqual([]);
+  }
+  expect((await run(dir)).summary.published).toHaveLength(1);
 });

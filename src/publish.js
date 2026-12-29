@@ -1,5 +1,5 @@
 import { VideoPending } from "./processing.js";
-import { AccountMismatch, checkAccount } from "./accounts.js";
+import { checkAccount } from "./accounts.js";
 import { createHash, randomUUID } from "node:crypto";
 import { sessionX } from "./x/auth.js";
 import { gitStore } from "./x/store.js";
@@ -375,10 +375,20 @@ export async function publish({ cwd, config, creds, nowMs, git, notify: send, fe
           ? await once("bluesky", () => loginBluesky(creds, config, apiFetch))
           : await once("linkedin", () => loginLinkedIn(creds, config, apiFetch));
         if (!dryRun && (initial.expectedAccounts?.[channel] || config.expectedAccounts?.[channel])) {
-          session = await login();
-          // A sync cannot silently remove a caller's account restriction.
-          checkAccount(initial, channel, session);
-          checkAccount(config, channel, session);
+          try {
+            session = await login();
+            // A sync cannot silently remove a caller's account restriction.
+            checkAccount(initial, channel, session);
+            checkAccount(config, channel, session);
+          } catch (error) {
+            const message = `${channel} account verification failed: ${error.message}`;
+            summary.failed.push({ file: post.file, channel, error: message });
+            wait(post, channel, message);
+            await once("notify/" + channel, () => notify({
+              title: "postkasten: account verification failed", priority: "high", message,
+            }));
+            continue;
+          }
         }
         if (cp.link && dryRun && !fetchResource) {
           card = { title: cp.title ?? cp.link, description: cp.description ?? "" };
@@ -426,14 +436,6 @@ export async function publish({ cwd, config, creds, nowMs, git, notify: send, fe
           }
         }
         wait(post, channel, "video processing");
-        continue;
-      }
-      if (err instanceof AccountMismatch) {
-        summary.failed.push({ file: post.file, channel, error: err.message });
-        log(label + " " + err.message);
-        await once("notify/" + channel, () => notify({
-          title: "postkasten: account mismatch", priority: "high", message: err.message,
-        }));
         continue;
       }
       if (err instanceof CheckpointError) throw err;
