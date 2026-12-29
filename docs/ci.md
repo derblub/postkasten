@@ -59,7 +59,7 @@ with the variables in the environment or a `.env` sourced before the command.
 
 New log entries carry an `attemptId` linking preparation, intent and outcome. An outcome only closes its own intent. Older entries without this field still pair by append order. Use the current `resolve` command to preserve the association.
 
-After a rejected push, the publisher fetches origin and retries once. It skips an outcome already present on origin and refuses to append over changed history for the same file and channel. An intent also requires an unchanged post that is still pending. If a pushed intent is already on origin but its confirmation was lost, check the platform and resolve it manually.
+After a rejected push, the publisher fetches origin and retries once. It skips an outcome already present on origin and refuses to append over changed history for the same file and channel. Both intents and skips require an unchanged post that is still pending under the same channel policy and due window. If a pushed intent is already on origin but its confirmation was lost, check the platform and resolve it manually.
 
 ## Expected accounts
 

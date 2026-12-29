@@ -276,7 +276,14 @@ export async function publish({ cwd, config, creds, nowMs, git, notify: send, fe
     const record = (event, recheck) => appendEvent({ ...event, attemptId }, recheck);
     const hours = overdueHours(post.atMs, nowMs);
     if (hours > config.dueWindowHours) {
-      await record({ file: post.file, channel, status: "skipped", at: post.at, reason: `overdue ${hours.toFixed(1)}h` });
+      try {
+        await record({ file: post.file, channel, status: "skipped", at: post.at, reason: `overdue ${hours.toFixed(1)}h` },
+          stillPending(post, channel));
+      } catch (error) {
+        if (!(error instanceof XWait)) throw error;
+        wait(post, channel, error.message);
+        continue;
+      }
       summary.skipped.push({ file: post.file, channel });
       log(`skipped ${label}: overdue ${hours.toFixed(1)} h`);
       await notify({ title: "postkasten: post skipped", priority: "default", tags: ["hourglass"], message: `${label} was ${hours.toFixed(1)} h overdue and was not posted. Re-date it to post it.` });

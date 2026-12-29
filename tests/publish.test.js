@@ -514,3 +514,21 @@ it("refuses a published result when the original intent is no longer open on ori
   await expect(run(dir, { git })).rejects.toThrow(/history changed/);
   expect(await lines(dir)).toEqual(["linkedin:intent", "linkedin:resolved", "linkedin:intent"]);
 });
+
+it("defers a stale skip when the due window grows during a push conflict", async () => {
+  const dir = await tempRepo();
+  const path = join(dir, "postkasten.config.json");
+  await writeFile(path, '{"channels":["linkedin"],"dueWindowHours":1}');
+  const git = { ...createNullGit(), commitAndPush: async (_, __, reapply) => {
+    await writeState(dir, []);
+    await writeFile(path, '{"channels":["linkedin"],"dueWindowHours":12}');
+    await reapply();
+  } };
+  const nowMs = DUE + 7200000;
+  const first = await run(dir, { nowMs, git });
+  expect(first.summary.skipped).toEqual([]);
+  expect(first.summary.waiting).toHaveLength(1);
+  expect(first.notifications).toEqual([]);
+  expect(await readState(dir)).toEqual([]);
+  expect((await run(dir, { nowMs })).summary.published).toHaveLength(1);
+});
