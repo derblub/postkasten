@@ -437,3 +437,11 @@ it("does not append a second copy of a link with different scheme or host casing
   expect(analyzeX({ text, link: "https://example.org/Path" }).text).toBe(text);
   expect(analyzeX({ text, link: "https://example.org/path" }).text).toContain("\n");
 });
+
+it.each([true, false])("rejects null processing info before metadata (resume %s)", async resume => {
+  const api = vi.fn(async () => Response.json({ data: { id: "7", processing_info: null } }));
+  const client = createX({ fetch: api, token: "mock" });
+  await expect(client.upload({ contentType: "video/mp4", alt: "Demo" }, Buffer.alloc(10),
+    resume ? { resume: { id: "7" } } : {})).rejects.toThrow(/status unknown/);
+  expect(api.mock.calls.some(([url]) => url.endsWith("/metadata"))).toBe(false);
+});
