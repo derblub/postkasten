@@ -60,14 +60,15 @@ export async function validate({ cwd, config, online = true, fetch: fetchImpl = 
         for (const rule of checkRules(cp[key], rules)) add(post.file, "error", `${channel}: ${what} contains ${describeRule(rule)}`);
       }
       for (const key of ["link", "image"]) {
-        if (cp[key] && !/^https?:\/\//.test(cp[key])) add(post.file, "error", `${channel}.${key} must be an absolute http(s) URL`);
+        if (cp[key] && (!/^https?:\/\/[^/\\]/i.test(cp[key]) || /[\s\\]/.test(cp[key]) || !URL.canParse(cp[key]))) {
+          add(post.file, "error", `${channel}.${key} must be an absolute http(s) URL`);
+        }
         if (cp[key]?.includes("utm_")) add(post.file, "error", `${channel}.${key} carries utm_ parameters`);
       }
       if (channel === "x") {
         const { linked, length } = analyzeX(cp);
         if (length > 280) add(post.file, "error", "x: weighted length " + length + " exceeds 280");
         if (linked) add(post.file, "warning", "x: URL posts cost about 13 times as much as plain posts");
-        if (cp.link && (!URL.canParse(cp.link) || /\s/.test(cp.link))) add(post.file, "error", "x: invalid link");
         if (config.xError || !config.channels.includes("x")) continue;
         if (!Object.hasOwn(config.xAccounts ?? {}, cp.account)) add(post.file, "error", "x: unknown account " + cp.account);
         else {

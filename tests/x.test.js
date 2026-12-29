@@ -431,3 +431,9 @@ it.each([
   expect(api).not.toHaveBeenCalled();
   expect(await readState(cwd)).toEqual([]);
 });
+
+it("does not append a second copy of a link with different scheme or host casing", () => {
+  const text = "Visit HTTPS://Example.org/Path.";
+  expect(analyzeX({ text, link: "https://example.org/Path" }).text).toBe(text);
+  expect(analyzeX({ text, link: "https://example.org/path" }).text).toContain("\n");
+});

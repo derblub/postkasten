@@ -8,7 +8,7 @@
 import { countGraphemes } from "./graphemes.js";
 
 const encoder = new TextEncoder();
-const URL_RE = /https?:\/\/[^\s<>]+/g;
+const URL_RE = /https?:\/\/[^\s<>]+/gi;
 const INVISIBLE = "\u00AD\u2060\u200A\u200B\u200C\u200D\u20E2";
 // Bluesky's own rule: `#` or `＃` after start or whitespace; the tag needs at
 // least one character that is not a digit, space or punctuation.
@@ -19,7 +19,7 @@ const TAG_RE = new RegExp(
 const MAX_TAG = 64;
 const MAX_TAG_BYTES = 640;
 // ASCII sentence punctuation plus typographic quotes and the ellipsis.
-const URL_TRAILING = /[.,;:!?'"\]\p{Pi}\p{Pf}\u201E\u201A\u2026]+$/u;
+const URL_TRAILING = /[.,;:!?'"\p{Pi}\p{Pf}\u201E\u201A\u2026]+$/u;
 
 function byteLength(str) {
   return encoder.encode(str).byteLength;
@@ -30,7 +30,8 @@ function trimUrl(raw) {
   let url = raw;
   for (;;) {
     const t = url.replace(URL_TRAILING, "");
-    if (t.endsWith(")") && count(t, ")") > count(t, "(")) {
+    if ((t.endsWith(")") && count(t, ")") > count(t, "(")) ||
+        (t.endsWith("]") && count(t, "]") > count(t, "["))) {
       url = t.slice(0, -1);
       continue;
     }
@@ -47,7 +48,7 @@ export function findUrls(text) {
   const out = [];
   for (const m of text.matchAll(URL_RE)) {
     const url = trimUrl(m[0]);
-    if (!/^https?:\/\/./.test(url)) continue;
+    if (!/^https?:\/\/./i.test(url)) continue;
     out.push({ start: m.index, end: m.index + url.length, url });
   }
   return out;

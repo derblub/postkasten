@@ -97,3 +97,20 @@ ${"👨‍👩‍👧‍👦".repeat(121)}`);
   expect(result.ok).toBe(false);
   expect(result.problems[0].message).toContain("3000 UTF-8 bytes");
 });
+
+it.each(["linkedin", "bluesky"])("checks %s card URLs even with all overrides offline", async channel => {
+  const cwd = await tempRepo();
+  const file = "posts/bad-url.md";
+  await writeFile(join(cwd, file), `---
+at: 2026-12-30T18:00+01:00
+${channel}:
+  link: https://
+  title: Example
+  description: Test
+  image: https://bad host/image.png
+---
+## ${channel}
+Example`);
+  const result = await validate({ cwd, config: await loadConfig(cwd), online: false });
+  expect(result.problems.filter(p => p.file === file && p.level === "error")).toHaveLength(2);
+});
