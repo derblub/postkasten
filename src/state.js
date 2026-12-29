@@ -1,4 +1,5 @@
-import { mkdir, rmdir } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import fs, { mkdir, rmdir } from "node:fs/promises";
 import { join } from "node:path";
 
 /**
@@ -100,5 +101,35 @@ export async function withCheckoutLock(cwd, action) {
     return await action();
   } finally {
     await rmdir(lock);
+  }
+}
+
+// Called under the checkout lock. Keep the last complete log on disk until
+// the replacement is flushed, including when a write runs out of space.
+export async function appendState(path, entry) {
+  let content = "";
+  let mode = 0o600;
+  const stat = await fs.lstat(path).catch(error => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (stat) {
+    if (!stat.isFile()) throw new Error("state must be a regular file");
+    mode = stat.mode & 0o777;
+    content = await fs.readFile(path, "utf8");
+  }
+  if (content && !content.endsWith("\n")) content += "\n";
+  const temp = path + "." + randomUUID();
+  const handle = await fs.open(temp, "wx", mode);
+  try {
+    try {
+      await handle.writeFile(content + serializeEntry(entry));
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await fs.rename(temp, path);
+  } catch (error) {
+    await fs.unlink(temp).catch(() => {});
+    throw error;
   }
 }

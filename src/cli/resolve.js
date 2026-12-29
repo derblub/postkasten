@@ -1,6 +1,5 @@
-import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
-import { withCheckoutLock, parseState, openIntents, serializeEntry } from "../state.js";
+import { withCheckoutLock, parseState, openIntents, appendState } from "../state.js";
 import { readOptional } from "../validate.js";
 import { context, log } from "./context.js";
 
@@ -31,6 +30,6 @@ async function resolve(args, file, channel, cwd, config) {
   } else {
     throw new Error("pass --published <id> (it is on the platform) or --drop (it is not)");
   }
-  await appendFile(statePath, serializeEntry({ ...entry, attemptId: open.attemptId, ts: new Date().toISOString() }));
+  await appendState(statePath, { ...entry, attemptId: open.attemptId, ts: new Date().toISOString() });
   log(`wrote ${entry.status} line for ${file} ${channel}; commit and push ${config.stateFile}`);
 }
