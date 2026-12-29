@@ -532,3 +532,17 @@ it("defers a stale skip when the due window grows during a push conflict", async
   expect(await readState(dir)).toEqual([]);
   expect((await run(dir, { nowMs })).summary.published).toHaveLength(1);
 });
+
+it.each(["copy", "edited"])("honors the caller's shorter due window in a config %s", async mode => {
+  const cwd = await tempRepo();
+  const loaded = await loadConfig(cwd);
+  const config = mode === "copy" ? { ...loaded } : loaded;
+  config.dueWindowHours = 1;
+  const api = createRecordingFetch();
+  const git = { ...createNullGit(), preflight: () => writeFile(join(cwd, "postkasten.config.json"),
+    '{"channels":["linkedin"],"dueWindowHours":24}') };
+  const summary = await publish({ cwd, config, git, nowMs: DUE + 7200000, creds: credentials(env),
+    fetch: api.fetch, fetchResource: resourceFetch, notify: async () => {} });
+  expect(summary.skipped).toHaveLength(mode === "copy" ? 2 : 1);
+  expect(api.requests).toEqual([]);
+});

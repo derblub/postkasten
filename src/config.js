@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { checkAccounts } from "./x/policy.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -21,14 +22,34 @@ export const DEFAULT_CONFIG = {
   gitUser: { name: "postkasten", email: "postkasten@localhost" },
 };
 
+// Only configs returned by loadConfig opt into Git-driven refreshes.
+// Keep provenance outside the public object so ordinary copies are standalone.
+const loaded = new WeakMap();
+
+export async function reloadConfig(cwd, initial) {
+  const snapshot = loaded.get(initial);
+  if (!snapshot) return initial;
+  const overrides = {};
+  for (const key of new Set([...Object.keys(snapshot), ...Object.keys(initial)])) {
+    if (!isDeepStrictEqual(snapshot[key], initial[key])) overrides[key] = initial[key];
+  }
+  return readConfig(cwd, overrides);
+}
+
 export async function loadConfig(cwd) {
+  const config = await readConfig(cwd, {});
+  loaded.set(config, structuredClone(config));
+  return config;
+}
+
+async function readConfig(cwd, supplied) {
   let overrides = {};
   try {
     overrides = JSON.parse(await readFile(join(cwd, "postkasten.config.json"), "utf8"));
   } catch (err) {
     if (err.code !== "ENOENT") throw new Error(`postkasten.config.json: ${err.message}`);
   }
-  const config = { ...DEFAULT_CONFIG, ...overrides, gitUser: { ...DEFAULT_CONFIG.gitUser, ...overrides.gitUser } };
+  const config = { ...structuredClone(DEFAULT_CONFIG), ...overrides, gitUser: { ...DEFAULT_CONFIG.gitUser, ...overrides.gitUser }, ...supplied };
   if (!Array.isArray(config.channels) || config.channels.some((c) => !["linkedin", "bluesky", "x"].includes(c))) {
     throw new Error(`channels must be a list of "linkedin", "bluesky" or "x", got ${JSON.stringify(config.channels)}`);
   }

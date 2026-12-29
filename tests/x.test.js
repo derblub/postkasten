@@ -404,3 +404,14 @@ it("waits if sync redirects an X alias to another destination", async () => {
   expect((await run(api, { git })).waiting[0].reason).toContain("account changed");
   expect(api).not.toHaveBeenCalled();
 });
+
+it.each(["daily", "links"])("waits for the next run after increasing the X %s allowance", async key => {
+  await setup();
+  const api = vi.fn();
+  const increased = { ...abc, [key]: abc[key] + 1 };
+  const git = { ...createNullGit(), preflight: () => writeFile(join(cwd, "postkasten.config.json"),
+    JSON.stringify({ channels: ["x"], xAccounts: { abc: increased } })) };
+  expect((await run(api, { git })).waiting[0].reason).toContain("limit increased");
+  expect(api).not.toHaveBeenCalled();
+  expect(await readState(cwd)).toEqual([]);
+});

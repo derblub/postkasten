@@ -13,7 +13,7 @@ import { createBluesky, postUrl as blueskyUrl } from "./bluesky/client.js";
 import { prepareBluesky, prepareLinkedIn } from "./prepare.js";
 import { fetchImage, fetchOg } from "./og.js";
 import { parseState, resolveStatus, serializeEntry, MAX_FAILURES } from "./state.js";
-import { linkedinVersion, loadConfig } from "./config.js";
+import { linkedinVersion, reloadConfig } from "./config.js";
 import { formatLocal, isDue, overdueHours } from "./schedule.js";
 import { validate, readOptional } from "./validate.js";
 
@@ -57,7 +57,7 @@ export async function publish({ cwd, config, creds, nowMs, git, notify: send, fe
   // lower a limit. Never continue under a stale policy after a Git sync.
   async function checkPolicy(channel) {
     if (dryRun) return;
-    const fresh = await loadConfig(cwd);
+    const fresh = await reloadConfig(cwd, initial);
     const keys = ["branch", "stateFile", "postsDir", "rulesFile", "timezone", "dueWindowHours"];
     if (channel === "x") keys.push("xAccounts");
     if (channel === "bluesky") keys.push("bskyService");
@@ -109,7 +109,7 @@ export async function publish({ cwd, config, creds, nowMs, git, notify: send, fe
     try {
       await git.preflight();
       if (!dryRun) {
-        const fresh = await loadConfig(cwd);
+        const fresh = await reloadConfig(cwd, initial);
         // The Git client and state path are already bound to this run.
         if (fresh.branch !== config.branch || fresh.stateFile !== config.stateFile) {
           throw new Error("branch or stateFile changed during sync, restart publish");
@@ -248,8 +248,13 @@ export async function publish({ cwd, config, creds, nowMs, git, notify: send, fe
           continue;
         }
         const account = post.channels.x.account;
-        if (initial.xAccounts?.[account]?.userId !== config.xAccounts[account].userId) {
+        const before = initial.xAccounts?.[account];
+        const current = config.xAccounts[account];
+        if (before?.userId !== current.userId) {
           throw new XWait("X account changed during sync");
+        }
+        if (current.daily > before.daily || current.links > before.links) {
+          throw new XWait("X limit increased during sync");
         }
         await checkPolicy(channel);
       }
