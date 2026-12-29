@@ -17,6 +17,7 @@ const TAG_RE = new RegExp(
   "gu",
 );
 const MAX_TAG = 64;
+const MAX_TAG_BYTES = 640;
 // ASCII sentence punctuation plus typographic quotes and the ellipsis.
 const URL_TRAILING = /[.,;:!?'"\]\p{Pi}\p{Pf}\u201E\u201A\u2026]+$/u;
 
@@ -58,7 +59,7 @@ export function findHashtags(text) {
   for (const m of text.matchAll(TAG_RE)) {
     if (!m[2]) continue;
     const tag = m[2].replace(/\p{P}+$/u, "");
-    if (!tag || countGraphemes(tag) > MAX_TAG) continue;
+    if (!tag || byteLength(tag) > MAX_TAG_BYTES || countGraphemes(tag) > MAX_TAG) continue;
     const start = m.index + m[0].indexOf(m[1]);
     out.push({ start, end: start + m[1].length + tag.length, tag });
   }

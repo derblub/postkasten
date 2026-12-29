@@ -9,7 +9,7 @@ import { countGraphemes } from "./text/graphemes.js";
 import { buildFacets, findUrls } from "./text/facets.js";
 import { escapeLittle, LINKEDIN_MAX_COMMENTARY } from "./text/linkedin-escape.js";
 import { checkRules, describeRule, parseRules } from "./text/rules.js";
-import { BLUESKY_MAX_GRAPHEMES } from "./bluesky/embed.js";
+import { BLUESKY_MAX_BYTES, BLUESKY_MAX_GRAPHEMES } from "./bluesky/embed.js";
 import { fetchImage, fetchOg } from "./og.js";
 
 export async function readOptional(path) {
@@ -92,6 +92,7 @@ export async function validate({ cwd, config, online = true, fetch: fetchImpl = 
       if (channel === "bluesky") {
         const n = countGraphemes(cp.text);
         if (n > BLUESKY_MAX_GRAPHEMES) add(post.file, "error", `bluesky: ${n} graphemes, limit is ${BLUESKY_MAX_GRAPHEMES}`);
+        if (Buffer.byteLength(cp.text) > BLUESKY_MAX_BYTES) add(post.file, "error", `bluesky: text exceeds ${BLUESKY_MAX_BYTES} UTF-8 bytes`);
         if (cp.link && findUrls(cp.text).length) add(post.file, "warning", "bluesky: text contains a URL although the link card already carries the link");
         try {
           buildFacets(cp.text);

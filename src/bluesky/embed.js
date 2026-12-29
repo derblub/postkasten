@@ -3,6 +3,7 @@ import { buildFacets } from "../text/facets.js";
 import { countGraphemes, truncateGraphemes } from "../text/graphemes.js";
 
 export const BLUESKY_MAX_GRAPHEMES = 300;
+export const BLUESKY_MAX_BYTES = 3000;
 export const CARD_TITLE_MAX = 200;
 export const CARD_DESCRIPTION_MAX = 300;
 
@@ -14,6 +15,9 @@ export function buildRecord({ text, createdAt, lang = "en", link, title, descrip
   const graphemes = countGraphemes(text);
   if (graphemes > BLUESKY_MAX_GRAPHEMES) {
     throw new Error(`Bluesky text is ${graphemes} graphemes, limit is ${BLUESKY_MAX_GRAPHEMES}`);
+  }
+  if (Buffer.byteLength(text) > BLUESKY_MAX_BYTES) {
+    throw new Error(`Bluesky text exceeds ${BLUESKY_MAX_BYTES} UTF-8 bytes`);
   }
   const record = {
     $type: "app.bsky.feed.post",

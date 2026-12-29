@@ -83,3 +83,17 @@ Second
   const result = await validate({ cwd, config: await loadConfig(cwd), online: false });
   expect(result.problems).toContainEqual({ file, level: "error", message: "duplicate section: ## " + channel });
 });
+
+it("rejects oversized Bluesky text below 300 graphemes offline", async () => {
+  const cwd = await tempRepo();
+  await writeFile(join(cwd, "posts/large.md"), `---
+at: 2026-12-30T18:00+01:00
+bluesky:
+  text: true
+---
+## bluesky
+${"👨‍👩‍👧‍👦".repeat(121)}`);
+  const result = await validate({ cwd, config: await loadConfig(cwd), online: false });
+  expect(result.ok).toBe(false);
+  expect(result.problems[0].message).toContain("3000 UTF-8 bytes");
+});

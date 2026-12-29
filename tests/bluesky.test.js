@@ -87,3 +87,13 @@ describe("profile", () => {
     expect(() => parseProfile(`---\ndisplayName: x\n---\n${"a".repeat(257)}`)).toThrow(/limit is 256/);
   });
 });
+
+it("enforces byte limits independently of grapheme counts", () => {
+  const family = "👨‍👩‍👧‍👦";
+  const text = family.repeat(120);
+  expect(buildRecord({ text }).text).toBe(text);
+  expect(() => buildRecord({ text: text + "a" })).toThrow(/3000 UTF-8 bytes/);
+  const tag = "a" + "\u0301".repeat(320);
+  expect(buildRecord({ text: "#" + tag }).facets).toBeUndefined();
+  expect(buildRecord({ text: "#" + tag.slice(1) }).facets).toHaveLength(1);
+});
