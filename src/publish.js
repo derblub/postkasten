@@ -48,16 +48,18 @@ export async function publish({ cwd, config, creds, nowMs, git, notify: send, fe
     }
   };
   const initial = config;
-  function checkNotifications(settings) {
+  let notifyOnSuccess;
+  function applyNotificationSettings(settings) {
+    notifyOnSuccess = settings.notifyOnSuccess !== false;
     if (settings.notificationsRequired && !creds.ntfyTopic && !summary.notificationFailed) {
       log("NTFY_TOPIC is required by notificationsRequired");
       summary.notificationFailed = true;
     }
   }
-  checkNotifications(initial);
+  applyNotificationSettings(initial);
   async function refreshConfig() {
     const fresh = await reloadConfig(cwd, initial);
-    checkNotifications(fresh);
+    applyNotificationSettings(fresh);
     return fresh;
   }
   const enabled = new Set(config.channels);
@@ -516,7 +518,9 @@ export async function publish({ cwd, config, creds, nowMs, git, notify: send, fe
     }
     summary.published.push({ file: post.file, channel, ...result });
     log(`published ${label}: ${result.url ?? result.id}`);
-    await notify({ title: `Posted on ${channel}`, tags: ["mailbox_with_mail"], message: `${card.title}\n${result.url ?? ""}`.trim(), click: result.url ?? undefined });
+    if (notifyOnSuccess) {
+      await notify({ title: `Posted on ${channel}`, tags: ["mailbox_with_mail"], message: `${card.title}\n${result.url ?? ""}`.trim(), click: result.url ?? undefined });
+    }
   }
   return summary;
 }

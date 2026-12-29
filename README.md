@@ -85,7 +85,7 @@ Install FFmpeg with `ffprobe` for native media. Commit the files next to the pos
 Node 24 or newer.
 
 ```sh
-npm install github:derblub/postkasten#v0.5.0
+npm install github:derblub/postkasten#v0.6.0
 npx postkasten --help
 ```
 
@@ -111,6 +111,8 @@ Start from [`examples/content-repo`](examples/content-repo): copy it into a priv
 Run `postkasten doctor` to see which accounts will publish. Pin either or both with [`expectedAccounts`](docs/ci.md#expected-accounts) to catch a login for the wrong account before uploading.
 
 Credentials come from the environment: `LINKEDIN_ACCESS_TOKEN`, `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`, `BLUESKY_HANDLE`, `BLUESKY_APP_PASSWORD`, `NTFY_TOPIC` (optional, ntfy.sh notifications). An empty variable counts as unset. Settings live in `postkasten.config.json` (time zone, due window, LinkedIn API version, branch).
+
+Set `"notifyOnSuccess": false` in `postkasten.config.json` to receive only warnings and problems via ntfy. By default (`true`), each successful post also sends a notification. This setting leaves the publish log and state file unchanged.
 
 Set `"notificationsRequired": true` to require `NTFY_TOPIC`. Both `doctor` and `publish` exit with status 1 for a missing required topic, failed delivery or an invalid queue file. A notification failure never retries a post.
 
