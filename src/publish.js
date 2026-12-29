@@ -13,7 +13,7 @@ import { mediaBytes, mediaLabel } from "./media.js";
 import { createBluesky, postUrl as blueskyUrl } from "./bluesky/client.js";
 import { prepareBluesky, prepareLinkedIn } from "./prepare.js";
 import { fetchImage, fetchOg } from "./og.js";
-import { parseState, resolveStatus, serializeEntry, MAX_FAILURES } from "./state.js";
+import { withCheckoutLock, parseState, resolveStatus, serializeEntry, MAX_FAILURES } from "./state.js";
 import { linkedinVersion, reloadConfig } from "./config.js";
 import { formatLocal, isDue, overdueHours } from "./schedule.js";
 import { validate, readOptional } from "./validate.js";
@@ -37,7 +37,12 @@ import { validate, readOptional } from "./validate.js";
  * @param {boolean} o.dryRun
  * @param {Function} o.log
  */
-export async function publish({ cwd, config, creds, nowMs, git, notify: send, fetch: apiFetch, fetchResource, dryRun = false, log = () => {}, visibility = "PUBLIC", store = gitStore }) {
+export async function publish(options) {
+  if (options.dryRun) return publishQueue(options);
+  return withCheckoutLock(options.cwd, () => publishQueue(options));
+}
+
+async function publishQueue({ cwd, config, creds, nowMs, git, notify: send, fetch: apiFetch, fetchResource, dryRun = false, log = () => {}, visibility = "PUBLIC", store = gitStore }) {
   const summary = { published: [], failed: [], skipped: [], blocked: [], givenUp: [], invalid: [], invalidDue: [], disabled: [], candidates: 0 };
   // Delivery errors affect the command result, never the state of a post.
   let notificationSettings = config;

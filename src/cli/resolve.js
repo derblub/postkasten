@@ -1,6 +1,6 @@
 import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
-import { parseState, openIntents, serializeEntry } from "../state.js";
+import { withCheckoutLock, parseState, openIntents, serializeEntry } from "../state.js";
 import { readOptional } from "../validate.js";
 import { context, log } from "./context.js";
 
@@ -10,6 +10,10 @@ export async function run(args) {
   const [file, channel] = args.positionals.slice(1);
   if (!file || !channel) throw new Error(usage);
   const { cwd, config } = await context();
+  return withCheckoutLock(cwd, () => resolve(args, file, channel, cwd, config));
+}
+
+async function resolve(args, file, channel, cwd, config) {
   const statePath = join(cwd, config.stateFile);
   const state = parseState(await readOptional(statePath));
   const pending = openIntents(state).filter(i => i.file === file && i.channel === channel);

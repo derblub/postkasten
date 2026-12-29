@@ -1,3 +1,6 @@
+import { mkdir, rmdir } from "node:fs/promises";
+import { join } from "node:path";
+
 /**
  * The publish log: one JSON line per event in `state/published.jsonl`,
  * committed to the content repo. Git is the single source of truth for what
@@ -86,4 +89,16 @@ export function openIntents(entries) {
     }
   }
   return [...pending.values()].flat();
+}
+
+// Git arbitrates pushes from separate clones. Writers sharing one checkout
+// also share the index and could otherwise commit each other's intents.
+export async function withCheckoutLock(cwd, action) {
+  const lock = join(cwd, ".postkasten-write.lock");
+  await mkdir(lock);
+  try {
+    return await action();
+  } finally {
+    await rmdir(lock);
+  }
 }

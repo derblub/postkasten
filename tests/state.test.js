@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { openIntents, orphanedEntries, parseState, resolveStatus } from "../src/state.js";
+import { tempRepo } from "./helpers.js";
+import { withCheckoutLock, openIntents, orphanedEntries, parseState, resolveStatus } from "../src/state.js";
 
 const F = "posts/a.md";
 const AT = "2026-09-29T08:30:00+02:00";
@@ -77,4 +78,14 @@ it("still counts every legacy failed line against the scheduled attempt limit", 
   const failed = line("failed");
   const entries = [line("intent"), failed, failed, line("intent"), line("failed", {}, "2026-09-29T06:35:00Z")];
   expect(resolveStatus(entries, F, "linkedin", AT)).toEqual({ status: "given_up", failures: 3 });
+});
+
+it("excludes overlapping writers in one checkout and releases on failure", async () => {
+  const cwd = await tempRepo();
+  let writers = 0;
+  await expect(withCheckoutLock(cwd, async () => {
+    await expect(withCheckoutLock(cwd, () => ++writers)).rejects.toMatchObject({ code: "EEXIST" });
+    throw new Error("interrupted");
+  })).rejects.toThrow("interrupted");
+  expect(await withCheckoutLock(cwd, () => ++writers)).toBe(1);
 });
