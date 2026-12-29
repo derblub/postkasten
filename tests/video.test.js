@@ -66,7 +66,7 @@ it("rejects foreign registration URLs before sending any bytes", async () => {
 it("scopes the video token to the account PDS and stops on a failed job", async () => {
   const api = await mock(({ url }) => {
     if (url.includes("createSession")) return {
-      did: "did:plc:test", accessJwt: "session",
+      did: "did:plc:test", handle: "test.invalid", accessJwt: "session",
       didDoc: { service: [{ type: "AtprotoPersonalDataServer", serviceEndpoint: "https://pds.example" }] },
     };
     if (url.includes("getServiceAuth")) return { token: "service" };

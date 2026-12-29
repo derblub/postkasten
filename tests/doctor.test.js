@@ -49,3 +49,19 @@ it("fails when delivery of an expiry warning fails", async () => {
   expect(notify).toHaveBeenCalledTimes(1);
   expect(process.exitCode).toBe(1);
 });
+
+it.each(["linkedin", "bluesky"])("fails on unusable %s credentials despite HTTP success", async channel => {
+  const cwd = await tempRepo();
+  const config = { ...await loadConfig(cwd), channels: [channel], linkedinVersion: "209901" };
+  const creds = credentials({ LINKEDIN_ACCESS_TOKEN: "fake", LINKEDIN_CLIENT_ID: "demo",
+    LINKEDIN_CLIENT_SECRET: "fake", BLUESKY_HANDLE: "test.invalid", BLUESKY_APP_PASSWORD: "fake" });
+  const api = createRecordingFetch();
+  const fetch = (url, init) => {
+    if (url.endsWith("introspectToken")) return Response.json({ active: true, expires_at: 1 });
+    if (url.endsWith("createSession")) return Response.json({ did: "did:plc:test", handle: "test.invalid" });
+    return api.fetch(url, init);
+  };
+  vi.spyOn(process.stdout, "write").mockReturnValue(true);
+  await run({}, async () => ({ cwd, config, creds, notify: vi.fn() }), fetch);
+  expect(process.exitCode).toBe(1);
+});

@@ -40,8 +40,9 @@ export async function run(_args, getContext = context, fetch = globalThis.fetch,
   else {
     try {
       const info = await introspectToken({ fetch, clientId: creds.linkedin.clientId, clientSecret: creds.linkedin.clientSecret, token: creds.linkedin.token });
-      if (!info.active) problems.push("LinkedIn token is no longer active. Run: postkasten linkedin auth");
-      else {
+      if (info.active !== true || info.expires_at * 1000 <= Date.now()) {
+        problems.push("LinkedIn token is no longer active. Run: postkasten linkedin auth");
+      } else {
         const days = (info.expires_at * 1000 - Date.now()) / 86_400_000;
         const when = new Date(info.expires_at * 1000).toISOString().slice(0, 10);
         findings.push(`LinkedIn token valid until ${when} (${days.toFixed(1)} days)`);

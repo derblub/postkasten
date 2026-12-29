@@ -30,7 +30,11 @@ export function createBluesky({ fetch: fetchImpl = globalThis.fetch, service = "
   return {
     async login(identifier, password) {
       if (!identifier || !password) throw new Error("Bluesky handle or app password is missing (BLUESKY_HANDLE, BLUESKY_APP_PASSWORD)");
-      session = await xrpc("POST", "com.atproto.server.createSession", { body: { identifier, password }, auth: false });
+      const next = await xrpc("POST", "com.atproto.server.createSession", { body: { identifier, password }, auth: false });
+      if (![next?.did, next?.handle, next?.accessJwt].every(value => typeof value === "string" && value.trim())) {
+        throw new Error("Bluesky login returned an incomplete session");
+      }
+      session = next;
       return { did: session.did, handle: session.handle };
     },
     get session() {
