@@ -1,3 +1,4 @@
+import { withRetryAfter } from "./errors.js";
 /**
  * Reads the Open Graph tags of a page. LinkedIn does not scrape links posted
  * through the API and Bluesky link cards are client-built, so the tool needs
@@ -52,7 +53,7 @@ export async function fetchOg(url, fetchImpl) {
     redirect: "follow",
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
-  if (!res.ok) throw new Error(`GET ${url} returned ${res.status}`);
+  if (!res.ok) throw withRetryAfter(new Error(`GET ${url} returned ${res.status}`), res);
   const og = parseOg(new TextDecoder().decode(await readBody(res, MAX_HTML_BYTES, true)));
   if (og.image) og.image = new URL(og.image, res.url || url).href;
   return og;
@@ -103,7 +104,7 @@ async function readBody(res, max, truncate) {
  */
 export async function fetchImage(url, fetchImpl) {
   const res = await fetchImpl(url, { redirect: "follow", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-  if (!res.ok) throw new Error(`GET ${url} returned ${res.status}`);
+  if (!res.ok) throw withRetryAfter(new Error(`GET ${url} returned ${res.status}`), res);
   const contentType = (res.headers.get("content-type") ?? "").split(";")[0].trim();
   if (!["image/png", "image/jpeg"].includes(contentType)) {
     throw new Error(`${url} is ${contentType || "of unknown type"}, expected image/png or image/jpeg`);

@@ -2,7 +2,7 @@ import { exitCode } from "../src/cli/publish.js";
 import { existsSync } from "node:fs";
 import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { publish } from "../src/publish.js";
 import { loadConfig, credentials } from "../src/config.js";
 import { createGit, createNullGit } from "../src/git.js";
@@ -675,4 +675,38 @@ it("keeps mismatched post identifiers open instead of recording false successes"
   const again = await run(dir);
   expect(again.summary.blocked).toHaveLength(2);
   expect(again.requests).toEqual([]);
+});
+
+it.each(["3600", new Date(DUE + 3600000).toUTCString()])("waits for Retry-After %s between preparation attempts", async value => {
+  const dir = await tempRepo();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(DUE);
+  try {
+    const api = fakeApi(url => url.includes("/userinfo")
+      ? new Response("", { status: 429, headers: { "Retry-After": value } }) : undefined);
+    const first = await run(dir, { apiFetch: api.fetch });
+    expect(first.summary.published.map(p => p.channel)).toEqual(["bluesky"]);
+    for (const delay of [60000, 3599999]) {
+      clock.mockReturnValue(DUE + delay);
+      const again = await run(dir, { nowMs: DUE + delay });
+      expect(again.requests).toEqual([]);
+      expect(again.summary.waiting).toMatchObject([{ channel: "linkedin" }]);
+    }
+    expect(await lines(dir, "linkedin")).toEqual(["linkedin:failed"]);
+    clock.mockReturnValue(DUE + 3600000);
+    const final = await run(dir, { nowMs: DUE + 3600000 });
+    expect(final.summary.published.map(p => p.channel)).toEqual(["linkedin"]);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("still skips an overdue post during a cooldown and blocks an ambiguous create", async () => {
+  const dir = await tempRepo();
+  const api = fakeApi(url => /userinfo|createRecord/.test(url)
+    ? new Response("", { status: 429, headers: { "Retry-After": "86400" } }) : undefined);
+  await run(dir, { apiFetch: api.fetch });
+  const result = await run(dir, { nowMs: DUE + 13 * 3600000 });
+  expect(result.requests).toEqual([]);
+  expect(result.summary.skipped).toEqual([{ file: FILE, channel: "linkedin" }]);
+  expect(result.summary.blocked).toEqual([{ file: FILE, channel: "bluesky" }]);
 });

@@ -1,5 +1,5 @@
 import { uploadVideo } from "./video.js";
-import { ApiError, shortBody } from "../errors.js";
+import { ApiError, shortBody, withRetryAfter } from "../errors.js";
 
 const TIMEOUT_MS = 30_000;
 
@@ -23,7 +23,7 @@ export function createBluesky({ fetch: fetchImpl = globalThis.fetch, service = "
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     const text = await res.text();
-    if (!res.ok) throw new ApiError("Bluesky", res.status, shortBody(text), nsid);
+    if (!res.ok) throw withRetryAfter(new ApiError("Bluesky", res.status, shortBody(text), nsid), res);
     return text ? JSON.parse(text) : {};
   }
 

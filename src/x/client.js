@@ -1,3 +1,4 @@
+import { withRetryAfter } from "../errors.js";
 import { setTimeout as sleep } from "node:timers/promises";
 
 export class XWait extends Error {}
@@ -35,7 +36,7 @@ export function createX({ fetch, token, processingMs = 300000 }) {
     const result = await response.json().catch(() => null);
     if (!response.ok) {
       const reconnect = response.status === 401 ? ". Reconnect with postkasten x-login" : "";
-      throw Object.assign(new Error("X HTTP " + response.status + problem(result) + reconnect), { status: response.status });
+      throw withRetryAfter(Object.assign(new Error("X HTTP " + response.status + problem(result) + reconnect), { status: response.status }), response);
     }
     if (!result || result.errors?.length) throw new Error("Invalid or partial X response" + problem(result));
     return result.data;

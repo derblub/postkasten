@@ -318,12 +318,23 @@ async function publishQueue({ cwd, config, creds, nowMs, git, notify: send, fetc
       continue;
     }
 
+    // A definite preparation failure can carry a cooldown. Unknown create
+    // outcomes still block indefinitely and overdue posts still get skipped.
+    const cooldown = state.findLast(e => e.status === "failed" && e.channel === channel &&
+      e.at === post.at && Number.isSafeInteger(e.retryAt) && e.retryAt <= 8.64e15 &&
+      e.retryAt > clock() && e.file?.normalize() === post.file.normalize());
+    if (cooldown) {
+      wait(post, channel, "Retry-After " + new Date(cooldown.retryAt).toISOString());
+      continue;
+    }
+
     const fail = async (err, recheck) => {
       const n = failures + 1;
       log(`failed ${label}: ${err.message}`);
       try {
         const discard = channel === "x" && err.failedMediaId ? { failedMediaId: err.failedMediaId } : {};
-        await record({ file: post.file, channel, status: "failed", at: post.at, error: err.message, ...discard }, recheck);
+        const delay = err.retryAt ? { retryAt: err.retryAt } : {};
+        await record({ file: post.file, channel, status: "failed", at: post.at, error: err.message, ...discard, ...delay }, recheck);
       } catch (stateErr) {
         if (stateErr instanceof XWait) throw stateErr;
         await notify("failedState", { title: "state lost", priority: "high", tags: ["rotating_light"], message: `${label} failed (${err.message}) and the failed line could not be pushed: ${stateErr.message}` });
