@@ -662,3 +662,17 @@ it("does not mistake an incomplete Bluesky feed for an empty one", async () => {
   expect(await lines(dir, "bluesky")).toEqual(["bluesky:failed"]);
   expect((await run(dir)).summary.published.map(p => p.channel)).toEqual(["bluesky"]);
 });
+
+it("keeps mismatched post identifiers open instead of recording false successes", async () => {
+  const dir = await tempRepo();
+  const api = fakeApi(url => {
+    if (url.endsWith("/rest/posts")) return new Response("", { status: 201, headers: { "x-restli-id": "urn:li:image:9" } });
+    if (url.includes("createRecord")) return Response.json({ uri: "at://did:plc:other/app.bsky.feed.post/9" });
+  });
+  const { summary } = await run(dir, { apiFetch: api.fetch });
+  expect(summary.published).toEqual([]);
+  expect(await lines(dir)).toEqual(["linkedin:intent", "bluesky:intent"]);
+  const again = await run(dir);
+  expect(again.summary.blocked).toHaveLength(2);
+  expect(again.requests).toEqual([]);
+});

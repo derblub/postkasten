@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Leave attempts open when LinkedIn or Bluesky returns an inconsistent post identifier.
 - Check Bluesky card URLs in the original record and stop if the author feed is incomplete.
 - Preserve post status across Unicode filename forms and accept Windows paths in resolve.
 - Stop before publishing if local changes to the publish log survive Git preflight.
