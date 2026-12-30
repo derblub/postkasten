@@ -620,3 +620,23 @@ it("uses the configured language and project for skipped posts", async () => {
   const { notifications } = await run(dir, { nowMs: DUE + 24 * 3600_000 });
   expect(notifications.map(n => n.title)).toEqual(["News: Beitrag übersprungen", "News: Beitrag übersprungen"]);
 });
+
+it("refuses a locally truncated publish log that survived checkout", async () => {
+  const dir = await tempRepo();
+  await writeState(dir, [{ file: FILE, channel: "linkedin", status: "published", at: AT }]);
+  sh(dir, "init", "-q", "-b", "fixture");
+  sh(dir, "add", "state/published.jsonl");
+  sh(dir, "-c", "user.name=test", "-c", "user.email=test@localhost", "commit", "-qm", "published");
+  const real = createGit({ cwd: dir });
+  expect(await real.isClean(["state/published.jsonl"])).toBe(true);
+  await writeState(dir, []);
+  const git = {
+    ...createNullGit(),
+    preflight: async () => sh(dir, "checkout", "-B", "fixture", "HEAD"),
+    isClean: real.isClean,
+  };
+  const api = fakeApi(() => undefined);
+  await expect(run(dir, { git, apiFetch: api.fetch })).rejects.toThrow(/state\/published.jsonl/);
+  expect(api.requests).toEqual([]);
+  expect(await readState(dir)).toEqual([]);
+});

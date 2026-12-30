@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- Stop before publishing if local changes to the publish log survive Git preflight.
+
 ## [0.7.0] - 2026-12-29
 
 ### Added

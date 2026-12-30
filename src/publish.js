@@ -130,6 +130,11 @@ async function publishQueue({ cwd, config, creds, nowMs, git, notify: send, fetc
     try {
       await git.preflight();
       if (!dryRun) {
+        // checkout -B can preserve staged or unstaged edits when HEAD
+        // already matches origin. A missing published line would re-arm a post.
+        if (git.isClean && !await git.isClean([config.stateFile])) {
+          throw new Error(`uncommitted changes to ${config.stateFile}`);
+        }
         const fresh = await refreshConfig();
         // The Git client and state path are already bound to this run.
         if (fresh.branch !== config.branch || fresh.stateFile !== config.stateFile) {
