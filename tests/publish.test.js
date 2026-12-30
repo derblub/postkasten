@@ -640,3 +640,25 @@ it("refuses a locally truncated publish log that survived checkout", async () =>
   expect(api.requests).toEqual([]);
   expect(await readState(dir)).toEqual([]);
 });
+
+it("recognizes an existing Bluesky card without a rendered feed embed", async () => {
+  const dir = await tempRepo();
+  const { posts } = await (await import("../src/queue.js")).loadQueue(dir, "posts");
+  const { text, link } = posts[0].channels.bluesky;
+  const uri = "at://did:plc:dryrun/app.bsky.feed.post/existing";
+  const post = { author: { did: "did:plc:dryrun" }, uri, record: { text, embed: { external: { uri: link } } } };
+  const api = fakeApi(url => url.includes("getAuthorFeed") ? Response.json({ feed: [{ post }] }) : undefined);
+  const { summary } = await run(dir, { apiFetch: api.fetch });
+  expect(api.requests.some(r => r.url.includes("createRecord"))).toBe(false);
+  expect(summary.published).toContainEqual(expect.objectContaining({ duplicate: true, id: uri }));
+});
+
+it("does not mistake an incomplete Bluesky feed for an empty one", async () => {
+  const dir = await tempRepo();
+  const api = fakeApi(url => url.includes("getAuthorFeed") ? Response.json({}) : undefined);
+  const { summary } = await run(dir, { apiFetch: api.fetch });
+  expect(summary.published.map(p => p.channel)).toEqual(["linkedin"]);
+  expect(api.requests.some(r => r.url.includes("createRecord"))).toBe(false);
+  expect(await lines(dir, "bluesky")).toEqual(["bluesky:failed"]);
+  expect((await run(dir)).summary.published.map(p => p.channel)).toEqual(["bluesky"]);
+});

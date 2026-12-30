@@ -46,6 +46,7 @@ export function isDuplicate(recent, { text, link, embed, textOnly = false }) {
   return recent.find((p) => {
     if (p?.record?.text !== text) return false;
     if (textOnly) return !p.record.embed && !p.embed;
-    return (!embed || isDeepStrictEqual(p.record.embed, embed)) && (!link || p.embed?.external?.uri === link);
+    const external = p.record.embed?.external ?? p.embed?.external;
+    return (!embed || isDeepStrictEqual(p.record.embed, embed)) && (!link || external?.uri === link);
   }) ?? null;
 }

@@ -57,9 +57,12 @@ export function createBluesky({ fetch: fetchImpl = globalThis.fetch, service = "
       });
     },
     async recentPosts(limit = 50) {
-      const { feed = [] } = await xrpc("GET", "app.bsky.feed.getAuthorFeed", {
+      const { feed } = await xrpc("GET", "app.bsky.feed.getAuthorFeed", {
         params: { actor: session.did, limit: String(limit), filter: "posts_no_replies" },
       });
+      if (!Array.isArray(feed) || feed.some(item => !item?.post?.author?.did || !item.post.record)) {
+        throw new Error("Bluesky returned an incomplete author feed");
+      }
       return feed.map((item) => item.post).filter((p) => p?.author?.did === session.did);
     },
     /** The profile record, or null when there is none yet (any other error is thrown). */
