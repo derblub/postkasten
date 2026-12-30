@@ -1,6 +1,6 @@
 {
   "name": "postkasten",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Schedule social posts as Markdown files in git and publish them to LinkedIn, Bluesky and X from a cron job. No database, no service, no runtime dependencies.",
   "license": "MIT",
   "author": "Daniel Kurdoghlian <daniel@pushingpixels.at> (https://pushingpixels.at)",

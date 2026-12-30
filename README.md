@@ -85,7 +85,7 @@ Install FFmpeg with `ffprobe` for native media. Commit the files next to the pos
 Node 24 or newer.
 
 ```sh
-npm install github:derblub/postkasten#v0.7.0
+npm install github:derblub/postkasten#v0.8.0
 npx postkasten --help
 ```
 
@@ -95,7 +95,7 @@ Start from [`examples/content-repo`](examples/content-repo): copy it into a priv
 
 | Command | What it does |
 | --- | --- |
-| `validate [--offline]` | Schema, offsets, lengths (3000 characters LinkedIn after escaping, 300 graphemes Bluesky, 280 weighted characters on X), forbidden phrases, link reachability, image and video checks |
+| `validate [--offline]` | Schema, offsets, lengths (3000 characters LinkedIn after escaping, 300 graphemes and 3000 UTF-8 bytes on Bluesky, 280 weighted characters on X), forbidden phrases, link reachability, image and video checks |
 | `plan [--all]` | Upcoming posts as a calendar with their state per channel |
 | `publish [--dry-run] [--now ISO]` | Posts everything that is due. `--dry-run` previews redacted requests offline with placeholder link cards and leaves state unchanged |
 | `doctor` | Offline queue validation, account identities, credentials, LinkedIn token expiry (warns at 14, 7, 3 and 1 days, urgent from 3), API version age, X account identity when enabled (paid read), open intents |
