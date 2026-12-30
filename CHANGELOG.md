@@ -4,13 +4,23 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-30
+
+### Changed
+
+- Validate card URLs offline, check Bluesky language tags and UTF-8 limits, and preserve links with mixed-case schemes or trailing punctuation.
+- Require a non-negative due window and a valid calendar month in the LinkedIn API version.
+- Report incomplete sessions and expired tokens in account checks.
+
 ### Fixed
 
+- Coordinate concurrent state updates and preserve complete log entries across writes.
+- Check Bluesky video completion and X media status before continuing publication.
 - Honor Retry-After on HTTP 429 preparation failures before retrying the same scheduled post and channel.
-- Reject unsupported --dry-run and --offline options before running a command.
+- Reject unsupported `--dry-run` and `--offline` options before running a command.
 - Leave attempts open when LinkedIn or Bluesky returns an inconsistent post identifier.
 - Check Bluesky card URLs in the original record and stop if the author feed is incomplete.
-- Preserve post status across Unicode filename forms and accept Windows paths in resolve.
+- Preserve post status across Unicode filename forms and accept Windows paths in `resolve`.
 - Stop before publishing if local changes to the publish log survive Git preflight.
 
 ## [0.7.0] - 2026-12-29
@@ -141,7 +151,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Notifications through ntfy.
 - Examples for a content repository with GitLab CI and for GitHub Actions.
 
-[Unreleased]: https://github.com/derblub/postkasten/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/derblub/postkasten/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/derblub/postkasten/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/derblub/postkasten/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/derblub/postkasten/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/derblub/postkasten/compare/v0.4.0...v0.5.0
