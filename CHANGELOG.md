@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Reject unsupported --dry-run and --offline options before running a command.
 - Leave attempts open when LinkedIn or Bluesky returns an inconsistent post identifier.
 - Check Bluesky card URLs in the original record and stop if the author feed is incomplete.
 - Preserve post status across Unicode filename forms and accept Windows paths in resolve.

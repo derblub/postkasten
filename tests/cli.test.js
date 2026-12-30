@@ -181,3 +181,24 @@ it("resolves a decomposed filename from a Windows path using the original log ke
   expect(state.at(-1).file).toBe(file);
   expect(openIntents(state)).toEqual([]);
 });
+
+it("rejects unsupported safety flags before resolving an intent", async () => {
+  const cwd = await tempRepo();
+  const intent = { file: "posts/a.md", channel: "linkedin", status: "intent" };
+  await writeState(cwd, [intent]);
+  for (const flag of ["--dry-run", "--offline"]) {
+    const args = [BIN, "resolve", intent.file, intent.channel, "--drop", flag];
+    await expect(promisify(execFile)(process.execPath, args, { cwd, env: {} })).rejects.toMatchObject({
+      code: 1, stderr: expect.stringContaining(flag),
+    });
+    expect(await readState(cwd)).toEqual([intent]);
+  }
+});
+
+it("rejects unexpected arguments in a publish preview", async () => {
+  const cwd = await tempRepo();
+  const args = [BIN, "publish", "--dry-run", "posts/one.md"];
+  await expect(promisify(execFile)(process.execPath, args, { cwd, env: {} })).rejects.toMatchObject({
+    code: 1, stderr: expect.stringContaining("unexpected publish arguments"),
+  });
+});
