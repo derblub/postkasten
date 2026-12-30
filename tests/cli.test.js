@@ -171,3 +171,13 @@ it("previews only outstanding channels and reports an unresolved attempt", async
   });
   expect(await readState(cwd)).toEqual([done, open]);
 });
+
+it("resolves a decomposed filename from a Windows path using the original log key", async () => {
+  const cwd = await tempRepo();
+  const file = "posts/café.md".normalize("NFD");
+  await writeState(cwd, [{ file, channel: "linkedin", status: "intent", attemptId: "one" }]);
+  await promisify(execFile)(process.execPath, [BIN, "resolve", ".\\posts\\café.md", "linkedin", "--drop"], { cwd, env: {} });
+  const state = await readState(cwd);
+  expect(state.at(-1).file).toBe(file);
+  expect(openIntents(state)).toEqual([]);
+});

@@ -15,10 +15,13 @@ export async function run(args) {
 async function resolve(args, file, channel, cwd, config) {
   const statePath = join(cwd, config.stateFile);
   const state = parseState(await readOptional(statePath));
-  const pending = openIntents(state).filter(i => i.file === file && i.channel === channel);
+  const key = file.replaceAll("\\", "/").replace(/^\.\//, "").normalize();
+  const pending = openIntents(state).filter(i => i.channel === channel && i.file.normalize() === key);
   const open = pending.at(-1);
   if (!open) throw new Error(`no open intent for ${file} ${channel}`);
 
+  // Close the exact key that was written, including its Unicode spelling.
+  file = open.file;
   let entry;
   if (args.values.published !== undefined) {
     entry = { file, channel, status: "published", at: open.at, id: args.values.published || null, note: "resolved by hand" };

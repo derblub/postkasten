@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Preserve post status across Unicode filename forms and accept Windows paths in resolve.
 - Stop before publishing if local changes to the publish log survive Git preflight.
 
 ## [0.7.0] - 2026-12-29

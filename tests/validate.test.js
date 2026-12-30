@@ -128,3 +128,14 @@ Hello`);
   const result = await validate({ cwd, config: await loadConfig(cwd), online: false });
   expect(result.problems).toContainEqual({ file: "posts/language.md", level: "error", message: "bluesky: invalid language tag" });
 });
+
+it.runIf(process.platform === "linux")("rejects both ambiguous Unicode filenames before dispatch", async () => {
+  const cwd = await tempRepo();
+  const name = "posts/café.md";
+  for (const file of [name, name.normalize("NFD")]) {
+    await writeFile(join(cwd, file), "---\nat: 2026-09-29T08:30:00+02:00\nlinkedin:\n  text: true\n---\n## linkedin\nHello");
+  }
+  const result = await validate({ cwd, config: await loadConfig(cwd), online: false });
+  expect(result.problems.filter(p => p.message.includes("ambiguous Unicode"))).toHaveLength(2);
+  expect(result.posts).toHaveLength(1);
+});
