@@ -171,3 +171,34 @@ it("previews only outstanding channels and reports an unresolved attempt", async
   });
   expect(await readState(cwd)).toEqual([done, open]);
 });
+
+it("resolves a decomposed filename from a Windows path using the original log key", async () => {
+  const cwd = await tempRepo();
+  const file = "posts/café.md".normalize("NFD");
+  await writeState(cwd, [{ file, channel: "linkedin", status: "intent", attemptId: "one" }]);
+  await promisify(execFile)(process.execPath, [BIN, "resolve", ".\\posts\\café.md", "linkedin", "--drop"], { cwd, env: {} });
+  const state = await readState(cwd);
+  expect(state.at(-1).file).toBe(file);
+  expect(openIntents(state)).toEqual([]);
+});
+
+it("rejects unsupported safety flags before resolving an intent", async () => {
+  const cwd = await tempRepo();
+  const intent = { file: "posts/a.md", channel: "linkedin", status: "intent" };
+  await writeState(cwd, [intent]);
+  for (const flag of ["--dry-run", "--offline"]) {
+    const args = [BIN, "resolve", intent.file, intent.channel, "--drop", flag];
+    await expect(promisify(execFile)(process.execPath, args, { cwd, env: {} })).rejects.toMatchObject({
+      code: 1, stderr: expect.stringContaining(flag),
+    });
+    expect(await readState(cwd)).toEqual([intent]);
+  }
+});
+
+it("rejects unexpected arguments in a publish preview", async () => {
+  const cwd = await tempRepo();
+  const args = [BIN, "publish", "--dry-run", "posts/one.md"];
+  await expect(promisify(execFile)(process.execPath, args, { cwd, env: {} })).rejects.toMatchObject({
+    code: 1, stderr: expect.stringContaining("unexpected publish arguments"),
+  });
+});

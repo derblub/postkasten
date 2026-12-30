@@ -2,7 +2,7 @@ import { exitCode } from "../src/cli/publish.js";
 import { existsSync } from "node:fs";
 import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { publish } from "../src/publish.js";
 import { loadConfig, credentials } from "../src/config.js";
 import { createGit, createNullGit } from "../src/git.js";
@@ -619,4 +619,94 @@ it("uses the configured language and project for skipped posts", async () => {
   }));
   const { notifications } = await run(dir, { nowMs: DUE + 24 * 3600_000 });
   expect(notifications.map(n => n.title)).toEqual(["News: Beitrag übersprungen", "News: Beitrag übersprungen"]);
+});
+
+it("refuses a locally truncated publish log that survived checkout", async () => {
+  const dir = await tempRepo();
+  await writeState(dir, [{ file: FILE, channel: "linkedin", status: "published", at: AT }]);
+  sh(dir, "init", "-q", "-b", "fixture");
+  sh(dir, "add", "state/published.jsonl");
+  sh(dir, "-c", "user.name=test", "-c", "user.email=test@localhost", "commit", "-qm", "published");
+  const real = createGit({ cwd: dir });
+  expect(await real.isClean(["state/published.jsonl"])).toBe(true);
+  await writeState(dir, []);
+  const git = {
+    ...createNullGit(),
+    preflight: async () => sh(dir, "checkout", "-B", "fixture", "HEAD"),
+    isClean: real.isClean,
+  };
+  const api = fakeApi(() => undefined);
+  await expect(run(dir, { git, apiFetch: api.fetch })).rejects.toThrow(/state\/published.jsonl/);
+  expect(api.requests).toEqual([]);
+  expect(await readState(dir)).toEqual([]);
+});
+
+it("recognizes an existing Bluesky card without a rendered feed embed", async () => {
+  const dir = await tempRepo();
+  const { posts } = await (await import("../src/queue.js")).loadQueue(dir, "posts");
+  const { text, link } = posts[0].channels.bluesky;
+  const uri = "at://did:plc:dryrun/app.bsky.feed.post/existing";
+  const post = { author: { did: "did:plc:dryrun" }, uri, record: { text, embed: { external: { uri: link } } } };
+  const api = fakeApi(url => url.includes("getAuthorFeed") ? Response.json({ feed: [{ post }] }) : undefined);
+  const { summary } = await run(dir, { apiFetch: api.fetch });
+  expect(api.requests.some(r => r.url.includes("createRecord"))).toBe(false);
+  expect(summary.published).toContainEqual(expect.objectContaining({ duplicate: true, id: uri }));
+});
+
+it("does not mistake an incomplete Bluesky feed for an empty one", async () => {
+  const dir = await tempRepo();
+  const api = fakeApi(url => url.includes("getAuthorFeed") ? Response.json({}) : undefined);
+  const { summary } = await run(dir, { apiFetch: api.fetch });
+  expect(summary.published.map(p => p.channel)).toEqual(["linkedin"]);
+  expect(api.requests.some(r => r.url.includes("createRecord"))).toBe(false);
+  expect(await lines(dir, "bluesky")).toEqual(["bluesky:failed"]);
+  expect((await run(dir)).summary.published.map(p => p.channel)).toEqual(["bluesky"]);
+});
+
+it("keeps mismatched post identifiers open instead of recording false successes", async () => {
+  const dir = await tempRepo();
+  const api = fakeApi(url => {
+    if (url.endsWith("/rest/posts")) return new Response("", { status: 201, headers: { "x-restli-id": "urn:li:image:9" } });
+    if (url.includes("createRecord")) return Response.json({ uri: "at://did:plc:other/app.bsky.feed.post/9" });
+  });
+  const { summary } = await run(dir, { apiFetch: api.fetch });
+  expect(summary.published).toEqual([]);
+  expect(await lines(dir)).toEqual(["linkedin:intent", "bluesky:intent"]);
+  const again = await run(dir);
+  expect(again.summary.blocked).toHaveLength(2);
+  expect(again.requests).toEqual([]);
+});
+
+it.each(["3600", new Date(DUE + 3600000).toUTCString()])("waits for Retry-After %s between preparation attempts", async value => {
+  const dir = await tempRepo();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(DUE);
+  try {
+    const api = fakeApi(url => url.includes("/userinfo")
+      ? new Response("", { status: 429, headers: { "Retry-After": value } }) : undefined);
+    const first = await run(dir, { apiFetch: api.fetch });
+    expect(first.summary.published.map(p => p.channel)).toEqual(["bluesky"]);
+    for (const delay of [60000, 3599999]) {
+      clock.mockReturnValue(DUE + delay);
+      const again = await run(dir, { nowMs: DUE + delay });
+      expect(again.requests).toEqual([]);
+      expect(again.summary.waiting).toMatchObject([{ channel: "linkedin" }]);
+    }
+    expect(await lines(dir, "linkedin")).toEqual(["linkedin:failed"]);
+    clock.mockReturnValue(DUE + 3600000);
+    const final = await run(dir, { nowMs: DUE + 3600000 });
+    expect(final.summary.published.map(p => p.channel)).toEqual(["linkedin"]);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("still skips an overdue post during a cooldown and blocks an ambiguous create", async () => {
+  const dir = await tempRepo();
+  const api = fakeApi(url => /userinfo|createRecord/.test(url)
+    ? new Response("", { status: 429, headers: { "Retry-After": "86400" } }) : undefined);
+  await run(dir, { apiFetch: api.fetch });
+  const result = await run(dir, { nowMs: DUE + 13 * 3600000 });
+  expect(result.requests).toEqual([]);
+  expect(result.summary.skipped).toEqual([{ file: FILE, channel: "linkedin" }]);
+  expect(result.summary.blocked).toEqual([{ file: FILE, channel: "bluesky" }]);
 });

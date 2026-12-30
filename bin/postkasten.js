@@ -43,6 +43,11 @@ if (!name || args.values.help || !COMMANDS[name]) {
 }
 
 try {
+  // Never run a live command when the caller requested a preview.
+  const preview = name === "publish" || (name === "bluesky" && args.positionals[1] === "profile");
+  if (args.values["dry-run"] && !preview) throw new Error("unsupported option: --dry-run");
+  if (args.values.offline && name !== "validate") throw new Error("unsupported option: --offline");
+  if (name === "publish" && args.positionals.length !== 1) throw new Error("unexpected publish arguments");
   const mod = await COMMANDS[name]();
   await mod.run(args);
 } catch (err) {

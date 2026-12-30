@@ -106,3 +106,14 @@ it("separates a final unterminated line and preserves the log if replacement fai
     rename.mockRestore();
   }
 });
+
+it("keeps published posts and open attempts across Unicode filesystem forms", () => {
+  const file = "posts/café.md";
+  const other = file.normalize("NFD");
+  for (const status of ["published", "intent"]) {
+    const history = [line(status, { file })];
+    expect(resolveStatus(history, other, "linkedin", AT).status).toBe(status === "intent" ? "blocked" : "published");
+    expect(orphanedEntries(history, [other])).toEqual([]);
+    expect(resolveStatus(history, "posts/cafe.md", "linkedin", AT).status).toBe("pending");
+  }
+});

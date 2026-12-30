@@ -1,3 +1,4 @@
+import { withRetryAfter } from "../errors.js";
 import { awaitVideo } from "../processing.js";
 
 const VIDEO = "https://video.bsky.app/xrpc/app.bsky.video.";
@@ -20,7 +21,7 @@ export async function uploadVideo(fetch, xrpc, session, service, bytes, resume) 
   });
   const data = await res.json().catch(() => ({}));
   const job = data.jobStatus ?? data;
-  if (!res.ok && job.error !== "already_exists") throw new Error("Bluesky video upload failed (" + res.status + ")");
+  if (!res.ok && job.error !== "already_exists") throw withRetryAfter(new Error("Bluesky video upload failed (" + res.status + ")"), res);
   return pollVideo(fetch, session, job);
 }
 
@@ -32,7 +33,7 @@ function pollVideo(fetch, session, job) {
       const poll = await fetch(VIDEO + "getJobStatus?" + new URLSearchParams({ jobId: job.jobId }), {
         method: "GET", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
       });
-      if (!poll.ok) throw new Error("Bluesky video status failed (" + poll.status + ")");
+      if (!poll.ok) throw withRetryAfter(new Error("Bluesky video status failed (" + poll.status + ")"), poll);
       job = (await poll.json()).jobStatus;
     }
     if (!id || job?.jobId !== id || !job.state || job.state === "JOB_STATE_FAILED" ||

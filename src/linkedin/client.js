@@ -1,6 +1,6 @@
 import { LINKEDIN_VERSION_PATTERN } from "../config.js";
 import { uploadVideo } from "./video.js";
-import { ApiError, shortBody } from "../errors.js";
+import { ApiError, shortBody, withRetryAfter } from "../errors.js";
 
 export const LINKEDIN_API = "https://api.linkedin.com";
 const TIMEOUT_MS = 30_000;
@@ -27,7 +27,7 @@ export function createLinkedIn({ fetch: fetchImpl = globalThis.fetch, token, ver
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS),
     });
     const text = await res.text();
-    if (!res.ok) throw new ApiError("LinkedIn", res.status, path.startsWith("/rest/videos") ? "" : shortBody(text), `${method} ${path}`);
+    if (!res.ok) throw withRetryAfter(new ApiError("LinkedIn", res.status, path.startsWith("/rest/videos") ? "" : shortBody(text), `${method} ${path}`), res);
     let json = null;
     if (text) {
       try { json = JSON.parse(text); } catch { json = null; }
@@ -48,7 +48,7 @@ export function createLinkedIn({ fetch: fetchImpl = globalThis.fetch, token, ver
         ...headers,
       },
     });
-    if (!res.ok) throw new ApiError("LinkedIn", res.status, "", "media upload");
+    if (!res.ok) throw withRetryAfter(new ApiError("LinkedIn", res.status, "", "media upload"), res);
     return res;
   }
 

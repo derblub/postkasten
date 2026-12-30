@@ -130,6 +130,11 @@ async function publishQueue({ cwd, config, creds, nowMs, git, notify: send, fetc
     try {
       await git.preflight();
       if (!dryRun) {
+        // checkout -B can preserve staged or unstaged edits when HEAD
+        // already matches origin. A missing published line would re-arm a post.
+        if (git.isClean && !await git.isClean([config.stateFile])) {
+          throw new Error(`uncommitted changes to ${config.stateFile}`);
+        }
         const fresh = await refreshConfig();
         // The Git client and state path are already bound to this run.
         if (fresh.branch !== config.branch || fresh.stateFile !== config.stateFile) {
@@ -313,12 +318,23 @@ async function publishQueue({ cwd, config, creds, nowMs, git, notify: send, fetc
       continue;
     }
 
+    // A definite preparation failure can carry a cooldown. Unknown create
+    // outcomes still block indefinitely and overdue posts still get skipped.
+    const cooldown = state.findLast(e => e.status === "failed" && e.channel === channel &&
+      e.at === post.at && Number.isSafeInteger(e.retryAt) && e.retryAt <= 8.64e15 &&
+      e.retryAt > clock() && e.file?.normalize() === post.file.normalize());
+    if (cooldown) {
+      wait(post, channel, "Retry-After " + new Date(cooldown.retryAt).toISOString());
+      continue;
+    }
+
     const fail = async (err, recheck) => {
       const n = failures + 1;
       log(`failed ${label}: ${err.message}`);
       try {
         const discard = channel === "x" && err.failedMediaId ? { failedMediaId: err.failedMediaId } : {};
-        await record({ file: post.file, channel, status: "failed", at: post.at, error: err.message, ...discard }, recheck);
+        const delay = err.retryAt ? { retryAt: err.retryAt } : {};
+        await record({ file: post.file, channel, status: "failed", at: post.at, error: err.message, ...discard, ...delay }, recheck);
       } catch (stateErr) {
         if (stateErr instanceof XWait) throw stateErr;
         await notify("failedState", { title: "state lost", priority: "high", tags: ["rotating_light"], message: `${label} failed (${err.message}) and the failed line could not be pushed: ${stateErr.message}` });
@@ -482,15 +498,18 @@ async function publishQueue({ cwd, config, creds, nowMs, git, notify: send, fetc
         const key = createHash("sha256").update(JSON.stringify([slot.userId, post.file, post.at, body])).digest("hex");
         const id = await session.client.createPost(body, key);
         result = { id, url: "https://x.com/i/status/" + id };
-      } else if (dup) {
-        result = { id: dup.uri, url: blueskyUrl(dup.uri, session.handle), duplicate: true };
       } else if (channel === "bluesky") {
-        const { uri } = await session.client.createPost(body);
-        if (!uri) throw new Error("Bluesky createRecord returned no uri");
-        result = { id: uri, url: blueskyUrl(uri, session.handle) };
+        const { uri } = dup ?? await session.client.createPost(body);
+        const url = blueskyUrl(uri, session.handle);
+        if (!url || typeof uri !== "string" || !uri.startsWith(`at://${session.did}/`)) {
+          throw new Error("Bluesky returned no valid post URI for this account");
+        }
+        result = { id: uri, url, ...(dup ? { duplicate: true } : {}) };
       } else {
         const urn = await session.client.createPost(body);
-        if (!urn) throw new Error("LinkedIn created the post but returned no id (x-restli-id)");
+        if (!/^urn:li:(?:share|ugcPost|activity):[a-zA-Z0-9_-]+$/.test(urn)) {
+          throw new Error("LinkedIn returned no valid post id (x-restli-id)");
+        }
         result = { id: urn, url: linkedinUrl(urn) };
       }
     } catch (err) {

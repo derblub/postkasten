@@ -39,7 +39,10 @@ export function serializeEntry(entry) {
 }
 
 function forKey(entries, file, channel) {
-  return entries.filter((e) => e.file === file && e.channel === channel);
+  // Filesystems can return decomposed names for composed Git paths.
+  // Keep the original spelling for pairing intents with their own results.
+  const key = file.normalize();
+  return entries.filter((e) => e.channel === channel && e.file?.normalize() === key);
 }
 
 /**
@@ -64,8 +67,8 @@ export function resolveStatus(entries, file, channel, at) {
 
 /** State lines whose file no longer exists in the queue. */
 export function orphanedEntries(entries, files) {
-  const known = new Set(files);
-  return entries.filter((e) => !known.has(e.file));
+  const known = new Set(files.map(file => file.normalize()));
+  return entries.filter((e) => !known.has(e.file?.normalize()));
 }
 
 export function openIntents(entries) {

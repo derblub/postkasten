@@ -1,5 +1,5 @@
 import { uploadVideo } from "./video.js";
-import { ApiError, shortBody } from "../errors.js";
+import { ApiError, shortBody, withRetryAfter } from "../errors.js";
 
 const TIMEOUT_MS = 30_000;
 
@@ -23,7 +23,7 @@ export function createBluesky({ fetch: fetchImpl = globalThis.fetch, service = "
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     const text = await res.text();
-    if (!res.ok) throw new ApiError("Bluesky", res.status, shortBody(text), nsid);
+    if (!res.ok) throw withRetryAfter(new ApiError("Bluesky", res.status, shortBody(text), nsid), res);
     return text ? JSON.parse(text) : {};
   }
 
@@ -57,9 +57,12 @@ export function createBluesky({ fetch: fetchImpl = globalThis.fetch, service = "
       });
     },
     async recentPosts(limit = 50) {
-      const { feed = [] } = await xrpc("GET", "app.bsky.feed.getAuthorFeed", {
+      const { feed } = await xrpc("GET", "app.bsky.feed.getAuthorFeed", {
         params: { actor: session.did, limit: String(limit), filter: "posts_no_replies" },
       });
+      if (!Array.isArray(feed) || feed.some(item => !item?.post?.author?.did || !item.post.record)) {
+        throw new Error("Bluesky returned an incomplete author feed");
+      }
       return feed.map((item) => item.post).filter((p) => p?.author?.did === session.did);
     },
     /** The profile record, or null when there is none yet (any other error is thrown). */

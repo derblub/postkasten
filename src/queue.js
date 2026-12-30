@@ -122,10 +122,16 @@ export async function loadQueue(cwd, postsDir) {
   }
   const posts = [];
   const errors = [];
+  const keys = new Map();
+  for (const name of names) {
+    const key = name.normalize();
+    keys.set(key, (keys.get(key) ?? 0) + 1);
+  }
   for (const name of names) {
     const abs = join(dir, name);
     const file = relative(cwd, abs).split("\\").join("/");
     try {
+      if (keys.get(name.normalize()) > 1) throw new Error("ambiguous Unicode filename");
       posts.push(parsePost(await readFile(abs, "utf8"), file));
     } catch (err) {
       errors.push({ file, error: err.message });
